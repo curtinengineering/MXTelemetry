@@ -10,6 +10,8 @@ import android.graphics.Typeface
 import android.view.Surface
 import androidx.car.app.CarContext
 import androidx.car.app.SurfaceContainer
+import com.curtinengineering.mxtelemetry.DriverRatingTier
+import com.curtinengineering.mxtelemetry.PerfTimerState
 import com.curtinengineering.mxtelemetry.RevMatchTarget
 import com.curtinengineering.mxtelemetry.TelemetryData
 import com.curtinengineering.mxtelemetry.TelemetryHub
@@ -38,16 +40,20 @@ object CarClusterRenderer {
     private var surfaceContainer: SurfaceContainer? = null
     private var activeCarContext: CarContext? = null
 
-    private var mfdPageIndex = 0 // 0 = G-Force, 1 = Thermals & Intake
+    private var mfdPageIndex = 0
 
     private var peakLatG = 0f
     private var peakLongG = 0f
     private var maxSessionLatG = 0f
     private var maxSessionDecelG = 0f
     private var sessionPeakRpm = 0f
+    private var sessionPeakHp = 0f
+    private var sessionPeakTorque = 0f
+    private var smoothedHp = 0f
+    private var smoothedTorque = 0f
     private var peakHoldTimeMs = 0L
 
-    // Pre-allocated Paints & Paths
+    // Reusable pre-allocated RectF objects to prevent GC allocations during 30 FPS rendering
     private val card1Rect = RectF()
     private val gearRect = RectF()
     private val stallRect = RectF()
@@ -56,7 +62,10 @@ object CarClusterRenderer {
     private val fillRect = RectF()
     private val card3Rect = RectF()
     private val peakRect = RectF()
+    private val dynoBarTrackRect = RectF()
+    private val dynoBarFillRect = RectF()
 
+    // Pre-allocated Paints & Paths
     private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.BLACK
         style = Paint.Style.FILL
@@ -74,7 +83,7 @@ object CarClusterRenderer {
     }
 
     private val gearBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#00E5FF")
+        color = Color.parseColor("#D31120") // Soul Red Accent
         style = Paint.Style.STROKE
         strokeWidth = 3f
     }
@@ -90,7 +99,7 @@ object CarClusterRenderer {
     }
 
     private val speedUnitPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#00E5FF")
+        color = Color.parseColor("#FFB300") // Amber Yellow Accent
         typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
         textAlign = Paint.Align.CENTER
     }
@@ -114,7 +123,7 @@ object CarClusterRenderer {
     }
 
     private val stallWarningBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#D50000")
+        color = Color.parseColor("#D31120")
         style = Paint.Style.FILL
     }
 
@@ -137,19 +146,19 @@ object CarClusterRenderer {
     }
 
     private val mfdHeaderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#00E5FF")
+        color = Color.parseColor("#FFB300")
         typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
         textAlign = Paint.Align.CENTER
     }
 
     private val mfdLabelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xFFAAAAAA.toInt() // Dim secondary gray for label
+        color = 0xFFAAAAAA.toInt()
         typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
         textAlign = Paint.Align.LEFT
     }
 
     private val mfdValuePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xFFFFFFFF.toInt() // Crisp white
+        color = 0xFFFFFFFF.toInt()
         typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
         textAlign = Paint.Align.RIGHT
     }
@@ -182,17 +191,17 @@ object CarClusterRenderer {
     }
 
     private val liveDotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#00E5FF")
+        color = Color.parseColor("#D31120")
         style = Paint.Style.FILL
     }
 
     private val liveDotGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#4000E5FF")
+        color = Color.parseColor("#40D31120")
         style = Paint.Style.FILL
     }
 
     private val peakDotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#FF9100")
+        color = Color.parseColor("#FFB300")
         style = Paint.Style.STROKE
         strokeWidth = 3f
     }
@@ -203,7 +212,7 @@ object CarClusterRenderer {
     }
 
     private val peakStatusPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#FFA000")
+        color = Color.parseColor("#FFB300")
         typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
         textAlign = Paint.Align.CENTER
     }
@@ -225,17 +234,23 @@ object CarClusterRenderer {
     private var lastFlashTimeMs = 0L
 
     fun cycleMfdPage(forward: Boolean = true) {
-        mfdPageIndex = if (forward) (mfdPageIndex + 1) % 2 else (mfdPageIndex + 1) % 2
+        val maxPages = if (TelemetryHub.trackMode.value) 5 else 4
+        mfdPageIndex = if (forward) (mfdPageIndex + 1) % maxPages else (mfdPageIndex + maxPages - 1) % maxPages
     }
 
     fun toggleMfdPage() {
-        mfdPageIndex = (mfdPageIndex + 1) % 2
+        val maxPages = if (TelemetryHub.trackMode.value) 5 else 4
+        mfdPageIndex = (mfdPageIndex + 1) % maxPages
     }
 
     fun resetPeaks() {
         maxSessionLatG = 0f
         maxSessionDecelG = 0f
         sessionPeakRpm = 0f
+        sessionPeakHp = 0f
+        sessionPeakTorque = 0f
+        smoothedHp = 0f
+        smoothedTorque = 0f
         peakLatG = 0f
         peakLongG = 0f
     }
@@ -267,7 +282,7 @@ object CarClusterRenderer {
         var canvas: Canvas? = null
         try {
             canvas = surface.lockCanvas(null)
-            if (canvas != null) {
+            if (canvas != null && container.width > 0 && container.height > 0) {
                 drawCluster(canvas, container.width.toFloat(), container.height.toFloat())
             }
         } catch (e: Exception) {
@@ -283,10 +298,25 @@ object CarClusterRenderer {
         }
     }
 
-    private fun drawRevMatchGhost(c: Canvas, t: RevMatchTarget, rpm: Float, barLeft: Float, barRight: Float, barTop: Float, barBottom: Float) {
+    private fun drawRevMatchGhost(
+        c: Canvas,
+        t: RevMatchTarget,
+        rpm: Float,
+        barLeft: Float,
+        barRight: Float,
+        barTop: Float,
+        barBottom: Float,
+        isDecoupled: Boolean
+    ) {
         val x = barLeft + (barRight - barLeft) * (t.targetRpm / VehicleConstants.TACH_MAX_RPM)
         val matched = abs(rpm - t.targetRpm) <= VehicleConstants.REV_MATCH_TOLERANCE_RPM
-        val colorInt = if (matched) 0xFF00E676.toInt() else 0xFFFFFFFF.toInt()
+
+        val colorInt = when {
+            isDecoupled && matched -> 0xFF00E676.toInt() // Green match
+            isDecoupled -> 0xFFFFB300.toInt()             // High contrast Sport Amber
+            else -> 0x6678909C.toInt()                    // Dimmed muted gray
+        }
+
         ghostStroke.color = colorInt
         ghostFill.color = colorInt
         ghostText.color = colorInt
@@ -325,6 +355,8 @@ object CarClusterRenderer {
             calculatedGear = "3",
             lateralG = -0.24f,
             longitudinalG = 0.35f,
+            horsepower = 85f,
+            torqueLbFt = 110f,
             source = "demo"
         )
 
@@ -334,6 +366,8 @@ object CarClusterRenderer {
         if (currentAbsLat > maxSessionLatG) maxSessionLatG = currentAbsLat
         if (currentDecel > maxSessionDecelG) maxSessionDecelG = currentDecel
         if (t.rpm > sessionPeakRpm) sessionPeakRpm = t.rpm
+        if (t.horsepower > sessionPeakHp) sessionPeakHp = t.horsepower
+        if (t.torqueLbFt > sessionPeakTorque) sessionPeakTorque = t.torqueLbFt
 
         val gMag = hypot(t.lateralG, t.longitudinalG)
         val peakMag = hypot(peakLatG, peakLongG)
@@ -343,13 +377,13 @@ object CarClusterRenderer {
             peakHoldTimeMs = now
         }
 
-        val pad = 14f // Safe 14px outer margin for ND2 800x480 screen bounds
+        val pad = 14f // Safe 14px outer margin
 
-        // --- 1. FULL-WIDTH TACHOMETER (Right edge shortened to w - 140f to clear floating MFD pill) ---
+        // --- 1. FULL-WIDTH TACHOMETER ---
         val tachTop = pad + 24f
         val tachHeight = h * 0.15f
         val tachLeft = pad + 12f
-        val tachRight = w - 140f // Stop before the ActionStrip pill envelope (140px clear margin)
+        val tachRight = w - 140f
         val totalTachWidth = tachRight - tachLeft
         val totalSegments = 40
         val segGap = 2f
@@ -363,16 +397,14 @@ object CarClusterRenderer {
 
             val segL = tachLeft + i * (singleSegWidth + segGap)
             val segR = segL + singleSegWidth
-            val segB = tachTop + segHeight
-
             val isActive = t.rpm >= segRpmStart
 
             if (isActive) {
                 when {
-                    segRpmEnd > redlineThreshold && t.rpm >= redlineThreshold && animFlashState -> segPaint.color = Color.parseColor("#FF1744")
-                    segRpmStart >= redlineThreshold -> segPaint.color = Color.parseColor("#FF1744")
-                    segRpmStart >= (redlineThreshold - 1500f) -> segPaint.color = Color.parseColor("#FFAB00")
-                    else -> segPaint.color = Color.parseColor("#FF9100")
+                    segRpmEnd > redlineThreshold && t.rpm >= redlineThreshold && animFlashState -> segPaint.color = Color.parseColor("#D31120")
+                    segRpmStart >= redlineThreshold -> segPaint.color = Color.parseColor("#D31120")
+                    segRpmStart >= (redlineThreshold - 1500f) -> segPaint.color = Color.parseColor("#FFB300")
+                    else -> segPaint.color = Color.parseColor("#D31120")
                 }
             } else {
                 if (segRpmStart >= redlineThreshold) {
@@ -381,14 +413,23 @@ object CarClusterRenderer {
                     segPaint.color = Color.parseColor("#11151A")
                 }
             }
-            canvas.drawRect(segL, tachTop, segR, segB, segPaint)
+            canvas.drawRect(segL, tachTop, segR, tachTop + segHeight, segPaint)
         }
 
         // Rev-Match Ghost Indicator
         val ghostTargetRpm = t.targetDownshiftRpm
         val ghostTargetGear = t.revMatchTargetGear ?: (t.calculatedGear.toIntOrNull()?.let { if (it > 1) it - 1 else null })
         if (ghostTargetRpm != null && ghostTargetGear != null && ghostTargetRpm <= VehicleConstants.DOWNSHIFT_MAX_RPM) {
-            drawRevMatchGhost(canvas, RevMatchTarget(ghostTargetGear, ghostTargetRpm), t.rpm, tachLeft, tachRight, tachTop, tachTop + segHeight)
+            drawRevMatchGhost(
+                canvas,
+                RevMatchTarget(ghostTargetGear, ghostTargetRpm),
+                t.rpm,
+                tachLeft,
+                tachRight,
+                tachTop,
+                tachTop + segHeight,
+                t.isDecoupled
+            )
         }
 
         // Tachometer Scale Tick Numbers
@@ -402,21 +443,20 @@ object CarClusterRenderer {
             canvas.drawText(tickNumbers[i], tx, tickY, tickTextPaint)
         }
 
-        // Draw "RPM x1000" in header space above sweep bar at tachLeft to avoid collision with tick "1"
         unitTextPaint.textAlign = Paint.Align.LEFT
         canvas.drawText("RPM x1000", tachLeft, tachTop - 6f, unitTextPaint)
 
 
-        // --- 2. RE-BALANCED 3-COLUMN COCKPIT DECK (Middle 18%..88% height) ---
+        // --- 2. RE-BALANCED 3-COLUMN COCKPIT DECK ---
         val deckTop = tickY + (h * 0.02f)
         val deckBottom = h * 0.88f
         val deckHeight = deckBottom - deckTop
 
-        val col1Width = w * 0.40f // Speed/Gear/RPM: 40% width
-        val col2Width = w * 0.24f // Center Pedal Cluster: Widened to 24% width
-        val col3Width = w - col1Width - col2Width - (pad * 4) // MFD Box: 36% width
+        val col1Width = w * 0.40f
+        val col2Width = w * 0.24f
+        val col3Width = w - col1Width - col2Width - (pad * 4)
 
-        // CARD 1 (LEFT - 40% WIDTH): PRIMARY SPEED + GEAR + RPM
+        // CARD 1 (LEFT): SPEED + GEAR + RPM
         val c1L = pad
         val c1R = c1L + col1Width
         card1Rect.set(c1L, deckTop, c1R, deckBottom)
@@ -426,7 +466,7 @@ object CarClusterRenderer {
         val speedMph = t.speedMph
         val speedStr = String.format(Locale.US, "%.0f", speedMph)
 
-        speedTextPaint.textSize = deckHeight * 0.46f // Reduced to 0.46f so digits "100+" never touch borders
+        speedTextPaint.textSize = deckHeight * 0.46f
         speedUnitPaint.textSize = deckHeight * 0.12f
         gearTextPaint.textSize = deckHeight * 0.28f
         gearLabelPaint.textSize = deckHeight * 0.08f
@@ -434,13 +474,11 @@ object CarClusterRenderer {
 
         val cy1 = deckTop + deckHeight * 0.42f
 
-        // Gear Badge Card docked on right edge of Card 1
         val gearBoxSize = deckHeight * 0.38f
         val gearL = c1R - gearBoxSize - 12f
         val gearT = cy1 - gearBoxSize * 0.82f
         gearRect.set(gearL, gearT, gearL + gearBoxSize, gearT + gearBoxSize)
 
-        // Speed digits dynamically centered in the area between card's left edge and gear badge's left edge
         val speedAreaLeft = c1L + 12f
         val speedAreaRight = gearL - 8f
         val speedCenterX = (speedAreaLeft + speedAreaRight) / 2f
@@ -448,17 +486,16 @@ object CarClusterRenderer {
         speedTextPaint.textAlign = Paint.Align.CENTER
         canvas.drawText(speedStr, speedCenterX, cy1, speedTextPaint)
 
-        // "MPH" label centered directly beneath speedCenterX (zero collision with gear badge)
         speedUnitPaint.textAlign = Paint.Align.CENTER
         canvas.drawText("MPH", speedCenterX, cy1 + deckHeight * 0.18f, speedUnitPaint)
 
         val isStallRisk = t.isStallWarning
 
         if (isStallRisk && animFlashState) {
-            segPaint.color = Color.parseColor("#D50000")
+            segPaint.color = Color.parseColor("#D31120")
             canvas.drawRoundRect(gearRect, 10f, 10f, segPaint)
         } else if (t.rpm >= t.dynamicRedlineRpm) {
-            segPaint.color = Color.parseColor("#D50000")
+            segPaint.color = Color.parseColor("#D31120")
             canvas.drawRoundRect(gearRect, 10f, 10f, segPaint)
         } else {
             canvas.drawRoundRect(gearRect, 10f, 10f, cardBgPaint)
@@ -468,7 +505,6 @@ object CarClusterRenderer {
         canvas.drawText("GEAR", gearL + gearBoxSize / 2f, gearT + gearBoxSize * 0.28f, gearLabelPaint)
         canvas.drawText(t.calculatedGear, gearL + gearBoxSize / 2f, gearT + gearBoxSize * 0.82f, gearTextPaint)
 
-        // RPM Readout or Anti-Stall Warning Banner
         if (isStallRisk) {
             stallRect.set(c1L + 8f, deckTop + deckHeight * 0.72f, c1R - 8f, deckBottom - 8f)
             if (animFlashState) {
@@ -482,7 +518,7 @@ object CarClusterRenderer {
         }
 
 
-        // CARD 2 (CENTER - 24% WIDTH): PERMANENT 3-PEDAL UNIFIED CLUSTER (THR, DEC, DRV)
+        // CARD 2 (CENTER): 3-PEDAL UNIFIED CLUSTER (THR, DEC, DRV)
         val c2L = c1R + pad
         val c2R = c2L + col2Width
         card2Rect.set(c2L, deckTop, c2R, deckBottom)
@@ -496,15 +532,14 @@ object CarClusterRenderer {
         val barWidth = col2Width * 0.22f
         val barSlotWidth = col2Width / 3f
 
-        // Universal dynamic getters evaluation:
         val throttlePctVal = (t.pedalPct ?: t.throttlePlatePct ?: 0f).coerceIn(0f, 100f)
         val brakePctVal = t.dynamicBrakePct.coerceIn(0f, 100f)
         val clutchPctVal = t.dynamicClutchPct.coerceIn(0f, 100f)
 
         val barGauges = listOf(
             Triple("THR", String.format(Locale.US, "%.0f%%", throttlePctVal), Triple(throttlePctVal, Color.parseColor("#00E676"), pedalBarBgPaint)),
-            Triple("DEC", String.format(Locale.US, "%.0f%%", brakePctVal), Triple(brakePctVal, Color.parseColor("#FF1744"), pedalBarBgPaint)),
-            Triple("DRV", if (clutchPctVal > 50f) "FREE" else "LOCK", Triple(if (clutchPctVal > 50f) 100f else 0f, Color.parseColor("#00B0FF"), pedalBarBgPaint))
+            Triple("DEC", String.format(Locale.US, "%.0f%%", brakePctVal), Triple(brakePctVal, Color.parseColor("#D31120"), pedalBarBgPaint)),
+            Triple("DRV", if (clutchPctVal > 50f) "FREE" else "LOCK", Triple(if (clutchPctVal > 50f) 100f else 0f, Color.parseColor("#FFB300"), pedalBarBgPaint))
         )
 
         for (i in barGauges.indices) {
@@ -519,11 +554,9 @@ object CarClusterRenderer {
             canvas.drawText(label, slotCenterX, deckTop + deckHeight * 0.10f, pedalLabelPaint)
             canvas.drawText(valText, slotCenterX, deckTop + deckHeight * 0.18f, pedalLabelPaint)
 
-            // Empty Track
             trackRect.set(bL, barTop, bR, barBottom)
             canvas.drawRoundRect(trackRect, 6f, 6f, pedalBarBgPaint)
 
-            // Fill
             val fillHeight = (pct.coerceIn(0f, 100f) / 100f) * barMaxHeight
             if (fillHeight > 0f) {
                 fillRect.set(bL, barBottom - fillHeight, bR, barBottom)
@@ -533,94 +566,207 @@ object CarClusterRenderer {
         }
 
 
-        // CARD 3 (RIGHT - 36% WIDTH): MULTI-FUNCTION DISPLAY (MFD BOX)
+        // CARD 3 (RIGHT): MULTI-FUNCTION DISPLAY (MFD BOX)
         val c3L = c2R + pad
-        val c3R = w - pad // Fitted cleanly inside screen width bounds
+        val c3R = w - pad
         card3Rect.set(c3L, deckTop, c3R, deckBottom)
         canvas.drawRoundRect(card3Rect, 12f, 12f, cardBgPaint)
         canvas.drawRoundRect(card3Rect, 12f, 12f, cardBorderPaint)
 
-        // Integrated MFD Header
         mfdHeaderPaint.textSize = deckHeight * 0.080f
         val headerTitleX = c3L + col3Width / 2f
+        val isTrack = TelemetryHub.trackMode.value
+        val totalMfdPages = if (isTrack) 5 else 4
 
-        if (mfdPageIndex == 0) { // PAGE 0: LIVE 2D G-FORCE CIRCLE
-            canvas.drawText("◀ MFD: G-FORCE (1/2) ▶", headerTitleX, deckTop + deckHeight * 0.12f, mfdHeaderPaint)
+        when (mfdPageIndex) {
+            0 -> { // PAGE 0: LIVE 2D G-FORCE CIRCLE
+                canvas.drawText("◀ MFD: G-FORCE (1/$totalMfdPages) ▶", headerTitleX, deckTop + deckHeight * 0.12f, mfdHeaderPaint)
 
-            val gCx = c3L + col3Width / 2f
-            val gCy = deckTop + deckHeight * 0.54f
-            val gRadius = min(col3Width, deckHeight * 0.70f) / 2f - 10f
+                val gCx = c3L + col3Width / 2f
+                val gCy = deckTop + deckHeight * 0.54f
+                val gRadius = min(col3Width, deckHeight * 0.70f) / 2f - 10f
 
-            if (gRadius > 10f) {
-                val r10G = gRadius * (1.0f / 1.2f)
-                val r05G = gRadius * (0.5f / 1.2f)
+                if (gRadius > 10f) {
+                    val r10G = gRadius * (1.0f / 1.2f)
+                    val r05G = gRadius * (0.5f / 1.2f)
 
-                canvas.drawCircle(gCx, gCy, r10G, gGridPaint)
-                canvas.drawCircle(gCx, gCy, r05G, gGridDashedPaint)
-                canvas.drawLine(gCx - r10G, gCy, gCx + r10G, gCy, gGridPaint)
-                canvas.drawLine(gCx, gCy - r10G, gCx, gCy + r10G, gGridPaint)
+                    canvas.drawCircle(gCx, gCy, r10G, gGridPaint)
+                    canvas.drawCircle(gCx, gCy, r05G, gGridDashedPaint)
+                    canvas.drawLine(gCx - r10G, gCy, gCx + r10G, gCy, gGridPaint)
+                    canvas.drawLine(gCx, gCy - r10G, gCx, gCy + r10G, gGridPaint)
 
-                // Peak Hold Marker
-                val peakDx = (peakLatG / 1.2f) * gRadius
-                val peakDy = -(peakLongG / 1.2f) * gRadius
-                canvas.drawCircle(gCx + peakDx, gCy + peakDy, 6f, peakDotPaint)
+                    val peakDx = (peakLatG / 1.2f) * gRadius
+                    val peakDy = -(peakLongG / 1.2f) * gRadius
+                    canvas.drawCircle(gCx + peakDx, gCy + peakDy, 6f, peakDotPaint)
 
-                // Live Vector Dot & Line
-                val liveDx = (t.lateralG / 1.2f) * gRadius
-                val liveDy = -(t.longitudinalG / 1.2f) * gRadius
-                val dotX = gCx + liveDx
-                val dotY = gCy + liveDy
+                    val liveDx = (t.lateralG / 1.2f) * gRadius
+                    val liveDy = -(t.longitudinalG / 1.2f) * gRadius
+                    val dotX = gCx + liveDx
+                    val dotY = gCy + liveDy
 
-                canvas.drawLine(gCx, gCy, dotX, dotY, liveDotPaint)
-                canvas.drawCircle(dotX, dotY, 10f, liveDotGlowPaint)
-                canvas.drawCircle(dotX, dotY, 6f, liveDotPaint)
+                    canvas.drawLine(gCx, gCy, dotX, dotY, liveDotPaint)
+                    canvas.drawCircle(dotX, dotY, 10f, liveDotGlowPaint)
+                    canvas.drawCircle(dotX, dotY, 6f, liveDotPaint)
 
-                gValueTextPaint.textSize = deckHeight * 0.070f
-                val latStr = String.format(Locale.US, "LAT:%+.2fG", t.lateralG)
-                val accStr = String.format(Locale.US, "ACC:%+.2fG", t.longitudinalG)
-
-                gValueTextPaint.textAlign = Paint.Align.LEFT
-                canvas.drawText(latStr, card3Rect.left + 14f, deckBottom - 8f, gValueTextPaint)
-                gValueTextPaint.textAlign = Paint.Align.RIGHT
-                canvas.drawText(accStr, card3Rect.right - 14f, deckBottom - 8f, gValueTextPaint)
+                    gValueTextPaint.textSize = deckHeight * 0.065f
+                    gValueTextPaint.textAlign = Paint.Align.CENTER
+                    val gStr = String.format(Locale.US, "LAT: %+.2fG   ACC: %+.2fG", t.lateralG, t.longitudinalG)
+                    canvas.drawText(gStr, card3Rect.centerX(), deckBottom - 8f, gValueTextPaint)
+                }
             }
-        } else { // PAGE 1: THERMALS & INTAKE STATS
-            canvas.drawText("◀ THERMALS (2/2) ▶", headerTitleX, deckTop + deckHeight * 0.12f, mfdHeaderPaint)
 
-            mfdLabelPaint.textSize = deckHeight * 0.082f
-            mfdValuePaint.textSize = deckHeight * 0.088f
+            1 -> { // PAGE 1: THERMALS & INTAKE STATS
+                canvas.drawText("◀ THERMALS (2/$totalMfdPages) ▶", headerTitleX, deckTop + deckHeight * 0.12f, mfdHeaderPaint)
 
-            val row1Y = deckTop + deckHeight * 0.35f
-            val row2Y = row1Y + deckHeight * 0.22f
-            val row3Y = row1Y + deckHeight * 0.44f
+                mfdLabelPaint.textSize = deckHeight * 0.082f
+                mfdValuePaint.textSize = deckHeight * 0.088f
 
-            val leftMargin = card3Rect.left + 16f
-            val rightMargin = card3Rect.right - 16f
+                val row1Y = deckTop + deckHeight * 0.35f
+                val row2Y = row1Y + deckHeight * 0.22f
+                val row3Y = row1Y + deckHeight * 0.44f
 
-            // 1. Label paint: Left-aligned
-            mfdLabelPaint.textAlign = Paint.Align.LEFT
-            mfdLabelPaint.color = 0xFFAAAAAA.toInt() // Muted Gray
+                val leftMargin = card3Rect.left + 16f
+                val rightMargin = card3Rect.right - 16f
 
-            // 2. Value paint: Right-aligned
-            mfdValuePaint.textAlign = Paint.Align.RIGHT
-            mfdValuePaint.color = 0xFFFFFFFF.toInt() // Bright White
-            mfdValuePaint.typeface = Typeface.DEFAULT_BOLD
+                mfdLabelPaint.textAlign = Paint.Align.LEFT
+                mfdLabelPaint.color = 0xFFAAAAAA.toInt()
 
-            // Row 1: Coolant
-            canvas.drawText("Coolant", leftMargin, row1Y, mfdLabelPaint)
-            canvas.drawText("${t.coolantTempF.roundToInt()}°F (${t.coolantTempC?.roundToInt() ?: 0}°C)", rightMargin, row1Y, mfdValuePaint)
+                mfdValuePaint.textAlign = Paint.Align.RIGHT
+                mfdValuePaint.color = 0xFFFFFFFF.toInt()
+                mfdValuePaint.typeface = Typeface.DEFAULT_BOLD
 
-            // Row 2: Intake
-            canvas.drawText("Intake", leftMargin, row2Y, mfdLabelPaint)
-            canvas.drawText("${t.intakeTempF.roundToInt()}°F (${t.intakeTempC?.roundToInt() ?: 0}°C)", rightMargin, row2Y, mfdValuePaint)
+                canvas.drawText("Coolant", leftMargin, row1Y, mfdLabelPaint)
+                canvas.drawText("${t.coolantTempF.roundToInt()}°F (${t.coolantTempC?.roundToInt() ?: 0}°C)", rightMargin, row1Y, mfdValuePaint)
 
-            // Row 3: MAF
-            canvas.drawText("MAF Air", leftMargin, row3Y, mfdLabelPaint)
-            canvas.drawText(String.format(Locale.US, "%.1f g/s", t.mafGs ?: 0f), rightMargin, row3Y, mfdValuePaint)
+                canvas.drawText("Intake", leftMargin, row2Y, mfdLabelPaint)
+                canvas.drawText("${t.intakeTempF.roundToInt()}°F (${t.intakeTempC?.roundToInt() ?: 0}°C)", rightMargin, row2Y, mfdValuePaint)
+
+                canvas.drawText("MAF Air", leftMargin, row3Y, mfdLabelPaint)
+                canvas.drawText(String.format(Locale.US, "%.1f g/s", t.mafGs ?: 0f), rightMargin, row3Y, mfdValuePaint)
+            }
+
+            2 -> { // PAGE 2: TPMS 4-CORNER TIRE PRESSURES & TEMPS
+                canvas.drawText("◀ TPMS TIRES (3/$totalMfdPages) ▶", headerTitleX, deckTop + deckHeight * 0.12f, mfdHeaderPaint)
+
+                val tpms = TelemetryHub.tpmsData.value
+                mfdValuePaint.textSize = deckHeight * 0.078f
+
+                val row1Y = deckTop + deckHeight * 0.35f
+                val row2Y = row1Y + deckHeight * 0.32f
+
+                val leftMargin = card3Rect.left + 14f
+                val midX = card3Rect.centerX()
+
+                mfdValuePaint.textAlign = Paint.Align.LEFT
+
+                // FL & FR
+                val flStr = tpms.flPsi?.let { String.format(Locale.US, "FL %.1fPSI", it) } ?: "FL -- PSI"
+                val frStr = tpms.frPsi?.let { String.format(Locale.US, "FR %.1fPSI", it) } ?: "FR -- PSI"
+
+                mfdValuePaint.color = if ((tpms.flPsi ?: 30f) < 26f) Color.parseColor("#D31120") else Color.WHITE
+                canvas.drawText(flStr, leftMargin, row1Y, mfdValuePaint)
+
+                mfdValuePaint.color = if ((tpms.frPsi ?: 30f) < 26f) Color.parseColor("#D31120") else Color.WHITE
+                canvas.drawText(frStr, midX + 8f, row1Y, mfdValuePaint)
+
+                // RL & RR
+                val rlStr = tpms.rlPsi?.let { String.format(Locale.US, "RL %.1fPSI", it) } ?: "RL -- PSI"
+                val rrStr = tpms.rrPsi?.let { String.format(Locale.US, "RR %.1fPSI", it) } ?: "RR -- PSI"
+
+                mfdValuePaint.color = if ((tpms.rlPsi ?: 30f) < 26f) Color.parseColor("#D31120") else Color.WHITE
+                canvas.drawText(rlStr, leftMargin, row2Y, mfdValuePaint)
+
+                mfdValuePaint.color = if ((tpms.rrPsi ?: 30f) < 26f) Color.parseColor("#D31120") else Color.WHITE
+                canvas.drawText(rrStr, midX + 8f, row2Y, mfdValuePaint)
+            }
+
+            3 -> { // PAGE 3: TRIP & GRAN TURISMO DRIVER RATING TIER
+                canvas.drawText("◀ TRIP & RATING (4/$totalMfdPages) ▶", headerTitleX, deckTop + deckHeight * 0.12f, mfdHeaderPaint)
+
+                mfdLabelPaint.textSize = deckHeight * 0.078f
+                mfdValuePaint.textSize = deckHeight * 0.082f
+
+                val row1Y = deckTop + deckHeight * 0.32f
+                val row2Y = row1Y + deckHeight * 0.19f
+                val row3Y = row1Y + deckHeight * 0.38f
+                val row4Y = row1Y + deckHeight * 0.57f
+
+                val leftMargin = card3Rect.left + 16f
+                val rightMargin = card3Rect.right - 16f
+
+                mfdLabelPaint.textAlign = Paint.Align.LEFT
+                mfdLabelPaint.color = 0xFFAAAAAA.toInt()
+
+                mfdValuePaint.textAlign = Paint.Align.RIGHT
+                mfdValuePaint.color = 0xFFFFFFFF.toInt()
+                mfdValuePaint.typeface = Typeface.DEFAULT_BOLD
+
+                // Row 1: Trip Miles
+                canvas.drawText("Trip Miles", leftMargin, row1Y, mfdLabelPaint)
+                canvas.drawText(String.format(Locale.US, "%.2f MI", TelemetryHub.tripMiles.value), rightMargin, row1Y, mfdValuePaint)
+
+                // Row 2: Lifetime Odometer
+                canvas.drawText("Lifetime Odo", leftMargin, row2Y, mfdLabelPaint)
+                canvas.drawText(String.format(Locale.US, "%.1f MI", TelemetryHub.lifetimeMiles.value), rightMargin, row2Y, mfdValuePaint)
+
+                // Row 3: Current Drive Rating Letter Grade
+                val curTier = DriverRatingTier.fromPoints(TelemetryHub.currentDriveScore.value)
+                mfdValuePaint.color = curTier.colorInt
+                mfdValuePaint.textSize = deckHeight * 0.10f
+                canvas.drawText("Drive Rating", leftMargin, row3Y, mfdLabelPaint)
+                canvas.drawText("${curTier.letter} (${String.format(Locale.US, "%.0f", TelemetryHub.currentDriveScore.value)})", rightMargin, row3Y, mfdValuePaint)
+
+                // Row 4: Overall Rating Letter Grade
+                val overallTier = DriverRatingTier.fromPoints(TelemetryHub.overallScore.value)
+                mfdValuePaint.color = overallTier.colorInt
+                canvas.drawText("Overall Rating", leftMargin, row4Y, mfdLabelPaint)
+                canvas.drawText("${overallTier.letter} (${String.format(Locale.US, "%.0f", TelemetryHub.overallScore.value)})", rightMargin, row4Y, mfdValuePaint)
+            }
+
+            else -> { // PAGE 4 (TRACK MODE ONLY): ACCEL TIMER (0-60 & 1/8 MILE)
+                canvas.drawText("◀ ACCEL TIMER (5/5) ▶", headerTitleX, deckTop + deckHeight * 0.12f, mfdHeaderPaint)
+
+                mfdLabelPaint.textSize = deckHeight * 0.078f
+                mfdValuePaint.textSize = deckHeight * 0.082f
+
+                val row1Y = deckTop + deckHeight * 0.32f
+                val row2Y = row1Y + deckHeight * 0.22f
+                val row3Y = row1Y + deckHeight * 0.44f
+
+                val leftMargin = card3Rect.left + 16f
+                val rightMargin = card3Rect.right - 16f
+
+                mfdLabelPaint.textAlign = Paint.Align.LEFT
+                mfdValuePaint.textAlign = Paint.Align.RIGHT
+
+                val st = TelemetryHub.perfTimerState.value
+                val stStr = when (st) {
+                    PerfTimerState.ARMED -> "ARMED"
+                    PerfTimerState.TIMING -> "TIMING..."
+                    PerfTimerState.COMPLETE -> "COMPLETE"
+                    else -> "READY"
+                }
+
+                mfdValuePaint.color = when (st) {
+                    PerfTimerState.ARMED -> Color.parseColor("#FFB300")
+                    PerfTimerState.TIMING -> Color.parseColor("#00E676")
+                    PerfTimerState.COMPLETE -> Color.parseColor("#00E5FF")
+                    else -> Color.WHITE
+                }
+
+                canvas.drawText("0-30 MPH", leftMargin, row1Y, mfdLabelPaint)
+                canvas.drawText(TelemetryHub.time0to30.value?.let { String.format(Locale.US, "%.2f S", it) } ?: stStr, rightMargin, row1Y, mfdValuePaint)
+
+                canvas.drawText("0-60 MPH", leftMargin, row2Y, mfdLabelPaint)
+                canvas.drawText(TelemetryHub.time0to60.value?.let { String.format(Locale.US, "%.2f S", it) } ?: "--.-- S", rightMargin, row2Y, mfdValuePaint)
+
+                canvas.drawText("1/8 MILE", leftMargin, row3Y, mfdLabelPaint)
+                canvas.drawText(TelemetryHub.timeEighthMile.value?.let { String.format(Locale.US, "%.2f S", it) } ?: "--.-- S", rightMargin, row3Y, mfdValuePaint)
+            }
         }
 
 
-        // --- 3. BOTTOM FOOTER SESSION PEAK STATUS BAR (Shifted up by 4dp) ---
+        // --- 3. BOTTOM FOOTER SESSION PEAK STATUS BAR ---
         val peakTop = deckBottom + 2f
         val peakBottom = h - pad - 4f
         peakRect.set(pad, peakTop, w - pad, peakBottom)
@@ -630,9 +776,10 @@ object CarClusterRenderer {
         peakStatusPaint.textSize = (peakBottom - peakTop) * 0.58f
         val peakStr = String.format(
             Locale.US,
-            "MAX LAT: %.2fG  |  MAX DECEL: %.2fG  |  PEAK RPM: %,.0f",
+            "MAX LAT: %.2fG  |  MAX DECEL: %.2fG  |  PEAK HP: %.0f  |  PEAK RPM: %,.0f",
             maxSessionLatG,
             maxSessionDecelG,
+            sessionPeakHp,
             sessionPeakRpm
         )
         canvas.drawText(peakStr, w / 2f, peakTop + (peakBottom - peakTop) * 0.72f, peakStatusPaint)

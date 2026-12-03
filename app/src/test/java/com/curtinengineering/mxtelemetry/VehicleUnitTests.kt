@@ -39,6 +39,66 @@ class VehicleUnitTests {
     }
 
     @Test
+    fun testDriverRatingTierMapping() {
+        assertEquals(DriverRatingTier.S, DriverRatingTier.fromPoints(95.0f))
+        assertEquals(DriverRatingTier.A, DriverRatingTier.fromPoints(88.0f))
+        assertEquals(DriverRatingTier.B, DriverRatingTier.fromPoints(75.0f))
+        assertEquals(DriverRatingTier.C, DriverRatingTier.fromPoints(62.0f))
+        assertEquals(DriverRatingTier.D, DriverRatingTier.fromPoints(45.0f))
+        assertEquals(DriverRatingTier.E, DriverRatingTier.fromPoints(20.0f))
+    }
+
+    @Test
+    fun testPowerTorqueEstimation() {
+        // Idle vector (RPM 800, MAF 1.5 g/s, Pedal 0%) -> HP = 0, Torque = 0
+        val idlePower = ObdParser.calculatePowerMetrics(800f, 1.5f, 0f)
+        assertEquals(0f, idlePower.horsepower, 0.01f)
+        assertEquals(0f, idlePower.torqueLbFt, 0.01f)
+
+        // Low RPM cutoff vector (RPM 400, MAF 5.0 g/s, Pedal 10%) -> HP = 0, Torque = 0
+        val lowRpmPower = ObdParser.calculatePowerMetrics(400f, 5.0f, 10f)
+        assertEquals(0f, lowRpmPower.horsepower, 0.01f)
+
+        // WOT pull vector (RPM 4471, MAF 92.46 g/s, Pedal 100%) -> HP ~ 115.58 BHP, Torque ~ 135.78 lb-ft
+        val wotPower = ObdParser.calculatePowerMetrics(4471f, 92.46f, 100f)
+        assertEquals(115.575f, wotPower.horsepower, 0.1f)
+        assertEquals(135.78f, wotPower.torqueLbFt, 0.2f)
+    }
+
+    @Test
+    fun testTpmsMode22Parsing() {
+        val tpmsHex = "622A0507D02A0607E42A0707C22A0807D02A0A00502A0B0052"
+        val tpms = ObdParser.parseTpmsResponse(tpmsHex)
+        assertNotNull(tpms.flPsi)
+        assertEquals(29.0f, tpms.flPsi ?: 0f, 0.5f)
+        assertEquals(29.3f, tpms.frPsi ?: 0f, 0.5f)
+        assertEquals(28.8f, tpms.rlPsi ?: 0f, 0.5f)
+        assertEquals(40.0f, tpms.flTempC ?: 0f, 0.5f)
+    }
+
+    @Test
+    fun testPerformanceTimerTransitions() {
+        val timer = PerformanceTimerTracker()
+        assertEquals(PerfTimerState.IDLE, timer.state)
+
+        var now = System.currentTimeMillis()
+        timer.update(TelemetryData(timestampMs = now, rpm = 800f, speedKmh = 0f))
+        assertEquals(PerfTimerState.IDLE, timer.state)
+
+        now += 1600L
+        timer.update(TelemetryData(timestampMs = now, rpm = 800f, speedKmh = 0f))
+        assertEquals(PerfTimerState.ARMED, timer.state)
+
+        now += 100L
+        timer.update(TelemetryData(timestampMs = now, rpm = 3500f, speedKmh = 10f, longitudinalG = 0.45f))
+        assertEquals(PerfTimerState.TIMING, timer.state)
+
+        now += 2500L
+        timer.update(TelemetryData(timestampMs = now, rpm = 5500f, speedKmh = 97f))
+        assertNotNull(timer.time0to60Sec)
+    }
+
+    @Test
     fun testGearCalculatorMatch() {
         // (1959 RPM, 30 MPH, 20% pedal) -> 4th gear
         assertEquals(4, GearCalculator.match(1959f, 30f, 20f))
@@ -234,7 +294,6 @@ class VehicleUnitTests {
         }
         reader.close()
 
-        // The log contains no sustained 6th-gear driving (max 42 mph); the latch must not jump to 6 during coast-down.
         assertFalse("The log contains no sustained 6th-gear driving (max 42 mph); the latch must not jump to 6 during coast-down.", saw6thGearLatch)
 
         assertTrue("Moving rows count should be > 0", totalMovingRows > 0)

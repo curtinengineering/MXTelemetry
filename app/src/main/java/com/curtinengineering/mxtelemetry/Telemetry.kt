@@ -1,11 +1,30 @@
 package com.curtinengineering.mxtelemetry
 
+import android.content.Context
 import android.os.SystemClock
 import java.io.InputStream
 import java.io.OutputStream
 import java.nio.charset.StandardCharsets
 import java.util.Locale
 import kotlin.math.abs
+
+data class PowerMetrics(val horsepower: Float, val torqueLbFt: Float)
+
+data class TpmsData(
+    val flPsi: Float? = null,
+    val frPsi: Float? = null,
+    val rlPsi: Float? = null,
+    val rrPsi: Float? = null,
+    val flTempC: Float? = null,
+    val frTempC: Float? = null,
+    val rlTempC: Float? = null,
+    val rrTempC: Float? = null
+) {
+    val flTempF: Float? get() = flTempC?.let { it * 1.8f + 32f }
+    val frTempF: Float? get() = frTempC?.let { it * 1.8f + 32f }
+    val rlTempF: Float? get() = rlTempC?.let { it * 1.8f + 32f }
+    val rrTempF: Float? get() = rrTempC?.let { it * 1.8f + 32f }
+}
 
 /**
  * Immutable snapshot of vehicle state for the current frame.
@@ -32,6 +51,15 @@ data class TelemetryData(
     val longitudinalG: Float = 0f,
     val instantMpg: Float = 0f,
     val fuelRateGph: Float = 0f,
+    val horsepower: Float = 0f,
+    val torqueLbFt: Float = 0f,
+    val tripMiles: Float = 0f,
+    val driveScore: Float = 75f,
+    val tpms: TpmsData = TpmsData(),
+    val gpsLat: Double? = null,
+    val gpsLong: Double? = null,
+    val gpsSpeedMph: Float? = null,
+    val gpsHeading: Float? = null,
     val suggestedGear: String? = null,
     val revMatchStatus: String = "",
     val isStallWarning: Boolean = false,
@@ -43,6 +71,7 @@ data class TelemetryData(
     val coolantTempF: Float get() = (coolantTempC ?: 20f) * 1.8f + 32f
     val intakeTempF: Float get() = (intakeTempC ?: 20f) * 1.8f + 32f
     val oilTempF: Float get() = (oilTempC ?: 20f) * 1.8f + 32f
+    val driveRatingLetter: String get() = DriverRatingTier.fromPoints(driveScore).letter
     val dynamicRedlineRpm: Float get() {
         val ect = coolantTempC ?: 90f
         return when {
@@ -58,9 +87,9 @@ data class TelemetryData(
     val dynamicBrakePct: Float
         get() {
             if (estimatedBrakePct > 0f) return estimatedBrakePct
-            val ped = pedalPct ?: throttlePlatePct ?: 0f
-            return if (ped <= 2.0f && longitudinalG < -0.10f) {
-                (((-longitudinalG - 0.10f) / 0.75f) * 100f).coerceIn(0f, 100f)
+            val ped = pedalPct ?: 0f
+            return if (ped <= 1.0f && longitudinalG < -0.15f) {
+                (abs(longitudinalG) * 100f).coerceIn(0f, 100f)
             } else {
                 0f
             }
@@ -99,17 +128,43 @@ object ObdParser {
     private var prevSpeedMph = 0f
     private var lastSpeedKmh = 0f
     private var lastTimestampMs = 0L
-    private var brakeHoldActive = false
+    private var hadPriorBraking = false
+    private var smoothedBrakePct = 0.0f
 
     val gearTracker = GearTracker()
     val stallDetector = StallDetector()
     val revMatchTracker = RevMatchTracker()
 
+    fun calculatePowerMetrics(rpm: Float, mafGs: Float?, pedalPct: Float): PowerMetrics {
+        val maf = mafGs ?: 0f
+        if (rpm < 500f || maf < 0.5f || pedalPct < 1.0f) {
+            return PowerMetrics(0f, 0f)
+        }
+        val rawHp = maf / 0.80f
+        val clampedHp = rawHp.coerceIn(0f, 200f)
+        val rawTorque = if (rpm > 0f) (clampedHp * 5252f) / rpm else 0f
+        val clampedTorque = rawTorque.coerceIn(0f, 175f)
+        return PowerMetrics(clampedHp, clampedTorque)
+    }
+
+    /**
+     * Exponential Moving Average (EMA) low-pass filter to smooth estimated brake signal.
+     */
+    fun filterBrake(targetBrakePct: Float): Float {
+        val alpha = if (targetBrakePct > smoothedBrakePct) 0.35f else 0.20f
+        smoothedBrakePct += alpha * (targetBrakePct - smoothedBrakePct)
+        if (smoothedBrakePct < 1.0f && targetBrakePct == 0.0f) {
+            smoothedBrakePct = 0.0f
+        }
+        return smoothedBrakePct.coerceIn(0.0f, 100.0f)
+    }
+
     fun resetTrackers() {
         prevSpeedMph = 0f
         lastSpeedKmh = 0f
         lastTimestampMs = 0L
-        brakeHoldActive = false
+        hadPriorBraking = false
+        smoothedBrakePct = 0.0f
         gearTracker.reset()
         stallDetector.reset()
         revMatchTracker.reset()
@@ -120,7 +175,7 @@ object ObdParser {
 
         // Sanitize multi-frame ISO-TP CAN headers (e.g. 00A0:410C0C6E0D001:11210F41000000 -> 410C0C6E0D0011210F41000000)
         clean = clean.replace(Regex("^[0-9A-FA-F]{3}:?"), "")
-        clean = clean.replace(Regex("\\d:"), "")
+        clean = clean.replace(Regex("[0-9A-FA-F]:"), "")
 
         val idx = clean.indexOf("41")
         if (idx == -1) return emptyMap()
@@ -130,7 +185,7 @@ object ObdParser {
         while (i + 1 < clean.length) {
             val b = try {
                 clean.substring(i, i + 2).toInt(16)
-            } catch (e: NumberFormatException) {
+            } catch (_: NumberFormatException) {
                 break
             }
             bytes.add(b)
@@ -147,6 +202,65 @@ object ObdParser {
             i += 1 + n
         }
         return out
+    }
+
+    /**
+     * Parses Mazda Mode 22 TPMS response bytes (0x2A05..0x2A08 PSI, 0x2A0A..0x2A0D °C).
+     */
+    fun parseTpmsResponse(raw: String): TpmsData {
+        val clean = raw.replace("\r", "").replace("\n", "").replace(" ", "").uppercase(Locale.US)
+        val idx = clean.indexOf("62") // Mode 22 response header 62
+        if (idx == -1) return TpmsData()
+
+        val bytes = mutableListOf<Int>()
+        var i = idx + 2
+        while (i + 1 < clean.length) {
+            val b = try {
+                clean.substring(i, i + 2).toInt(16)
+            } catch (_: NumberFormatException) {
+                break
+            }
+            bytes.add(b)
+            i += 2
+        }
+
+        var flPsi: Float? = null
+        var frPsi: Float? = null
+        var rlPsi: Float? = null
+        var rrPsi: Float? = null
+        var flTemp: Float? = null
+        var frTemp: Float? = null
+        var rlTemp: Float? = null
+        var rrTemp: Float? = null
+
+        i = 0
+        while (i + 3 < bytes.size) {
+            val pid = (bytes[i] shl 8) or bytes[i + 1]
+            val val16 = (bytes[i + 2] shl 8) or bytes[i + 3]
+            val val8 = bytes[i + 3]
+            when (pid) {
+                0x2A05 -> flPsi = val16 * 0.0145f
+                0x2A06 -> frPsi = val16 * 0.0145f
+                0x2A07 -> rlPsi = val16 * 0.0145f
+                0x2A08 -> rrPsi = val16 * 0.0145f
+                0x2A0A -> flTemp = (val8 - 40).toFloat()
+                0x2A0B -> frTemp = (val8 - 40).toFloat()
+                0x2A0C -> rlTemp = (val8 - 40).toFloat()
+                0x2A0D -> rrTemp = (val8 - 40).toFloat()
+            }
+            i += 4
+        }
+
+        return TpmsData(
+            flPsi = flPsi?.coerceIn(10f, 60f),
+            frPsi = frPsi?.coerceIn(10f, 60f),
+            rlPsi = rlPsi?.coerceIn(10f, 60f),
+            rrPsi = rrPsi?.coerceIn(10f, 60f),
+            flTempC = flTemp?.coerceIn(-20f, 120f),
+            frTempC = frTemp?.coerceIn(-20f, 120f),
+            rlTempC = rlTemp?.coerceIn(-20f, 120f),
+            rrTempC = rrTemp?.coerceIn(-20f, 120f)
+        )
     }
 
     /** Single ingestion entry point for live, demo, and replay telemetry samples. */
@@ -182,7 +296,10 @@ object ObdParser {
             targetDownshiftRpm = targetDownshiftRpm,
             revMatchDeltaRpm = revMatchDeltaRpm,
             revMatchTargetGear = revTarget?.gear,
-            revMatchStatus = revMatchStatusStr
+            revMatchStatus = revMatchStatusStr,
+            tripMiles = TelemetryHub.tripMiles.value,
+            driveScore = TelemetryHub.currentDriveScore.value,
+            tpms = TelemetryHub.tpmsData.value
         )
     }
 
@@ -197,9 +314,14 @@ object ObdParser {
         val speedKmh = values[PID_SPEED]?.getOrNull(0)?.toFloat() ?: 0f
         val speedMph = speedKmh / 1.609344f
 
-        val pedal5A = values[PID_PEDAL_5A]?.getOrNull(0)?.let { it * 100f / 255f }
         val throttlePlate = values[PID_THROTTLE]?.getOrNull(0)?.let { it * 100f / 255f }
-        val pedalPctVal = pedal5A ?: throttlePlate ?: 0f
+        val pedal5A = values[PID_PEDAL_5A]?.getOrNull(0)?.let { it * 100f / 255f }
+
+        // Calibrate drive-by-wire ghost throttle offset: 12.0% is idle rest position, 85.0% is wide-open throttle limit
+        val computedPedal = throttlePlate?.let {
+            ((it - 12.0f) / (85.0f - 12.0f) * 100f).coerceIn(0.0f, 100.0f)
+        }
+        val pedalPctVal = pedal5A ?: computedPedal ?: 0f
 
         val dtSec = if (lastTimestampMs > 0L && nowMs > lastTimestampMs) {
             (nowMs - lastTimestampMs) / 1000f
@@ -214,6 +336,7 @@ object ObdParser {
         lastTimestampMs = nowMs
 
         val maf = values[PID_MAF]?.let { if (it.size >= 2) (it[0] * 256 + it[1]) / 100f else null }
+        val powerMetrics = calculatePowerMetrics(rpm, maf, pedalPctVal)
 
         val instantMpg = if (maf != null && maf > 0.1f && speedMph > 2f) {
             ((speedMph * 7.107f) / maf).coerceIn(0f, 99.9f)
@@ -223,20 +346,21 @@ object ObdParser {
 
         val fuelGph = if (maf != null) (maf / 3.027f).coerceIn(0.1f, 50f) else 0f
 
-        val rawBrake = if (pedalPctVal <= 2.0f && calcLongG < -0.10f) {
-            (((-calcLongG - 0.10f) / 0.75f) * 100f).coerceIn(0f, 100f)
-        } else 0f
-
-        // Virtual Brake Hold: Hold 25% when coming to a stop until throttle > 2% or speed > 1 mph
-        if (speedMph <= 1.0f) {
-            if (rawBrake > 0f || brakeHoldActive) {
-                brakeHoldActive = pedalPctVal <= 2.0f
-            }
+        // Raw brake target determination
+        val rawTargetBrake = if (calcLongG < -0.15f && pedalPctVal <= 1.0f) {
+            hadPriorBraking = true
+            (abs(calcLongG) * 100f).coerceIn(0f, 100f)
+        } else if (speedMph <= 1.0f && hadPriorBraking && pedalPctVal <= 1.0f) {
+            25f // Brake hold at red light
         } else {
-            brakeHoldActive = false
+            if (speedMph > 1.0f || pedalPctVal > 1.0f) {
+                hadPriorBraking = false
+            }
+            0f
         }
 
-        val estimatedBrake = if (brakeHoldActive) 25f else rawBrake
+        // EMA Low-Pass Filtered Brake Percentage
+        val estimatedBrake = filterBrake(rawTargetBrake)
 
         val rawSample = TelemetryData(
             timestampMs = System.currentTimeMillis(),
@@ -256,6 +380,11 @@ object ObdParser {
             longitudinalG = calcLongG,
             instantMpg = instantMpg,
             fuelRateGph = fuelGph,
+            horsepower = powerMetrics.horsepower,
+            torqueLbFt = powerMetrics.torqueLbFt,
+            tripMiles = TelemetryHub.tripMiles.value,
+            driveScore = TelemetryHub.currentDriveScore.value,
+            tpms = TelemetryHub.tpmsData.value,
             source = "obd"
         )
 
@@ -315,5 +444,213 @@ class ObdCommander(private val input: InputStream, private val output: OutputStr
             }
         }
         return pids
+    }
+}
+
+class PerformanceTimerTracker {
+    var state = PerfTimerState.IDLE; private set
+    var armedTimeMs = 0L; private set
+    var startTimeMs = 0L; private set
+
+    var time0to30Sec: Float? = null; private set
+    var time0to60Sec: Float? = null; private set
+    var timeEighthMileSec: Float? = null; private set
+
+    private var accumulatedDistanceFeet = 0f
+    private var lastTimeMs = 0L
+
+    fun reset() {
+        state = PerfTimerState.IDLE
+        armedTimeMs = 0L
+        startTimeMs = 0L
+        time0to30Sec = null
+        time0to60Sec = null
+        timeEighthMileSec = null
+        accumulatedDistanceFeet = 0f
+        lastTimeMs = 0L
+    }
+
+    fun update(t: TelemetryData) {
+        val nowMs = t.timestampMs
+        val speedMph = t.speedMph
+
+        when (state) {
+            PerfTimerState.IDLE -> {
+                if (speedMph < 0.5f) {
+                    if (armedTimeMs == 0L) armedTimeMs = nowMs
+                    else if (nowMs - armedTimeMs >= 1500L) {
+                        state = PerfTimerState.ARMED
+                        accumulatedDistanceFeet = 0f
+                    }
+                } else {
+                    armedTimeMs = 0L
+                }
+            }
+
+            PerfTimerState.ARMED -> {
+                if (speedMph > 0.5f || t.longitudinalG > 0.15f) {
+                    state = PerfTimerState.TIMING
+                    startTimeMs = nowMs
+                    lastTimeMs = nowMs
+                    accumulatedDistanceFeet = 0f
+                    time0to30Sec = null
+                    time0to60Sec = null
+                    timeEighthMileSec = null
+                }
+            }
+
+            PerfTimerState.TIMING -> {
+                if (lastTimeMs > 0L && nowMs > lastTimeMs) {
+                    val dtSec = (nowMs - startTimeMs) / 1000f
+                    val stepDt = (nowMs - lastTimeMs) / 1000f
+
+                    val stepDistFeet = (speedMph * 1.46667f) * stepDt
+                    accumulatedDistanceFeet += stepDistFeet
+
+                    if (speedMph >= 30f && time0to30Sec == null) {
+                        time0to30Sec = dtSec
+                    }
+                    if (speedMph >= 60f && time0to60Sec == null) {
+                        time0to60Sec = dtSec
+                    }
+                    if (accumulatedDistanceFeet >= 660f && timeEighthMileSec == null) {
+                        timeEighthMileSec = dtSec
+                    }
+
+                    if (time0to60Sec != null && timeEighthMileSec != null) {
+                        state = PerfTimerState.COMPLETE
+                    }
+                }
+                lastTimeMs = nowMs
+            }
+
+            PerfTimerState.COMPLETE -> {
+                if (speedMph < 0.5f) {
+                    reset()
+                }
+            }
+        }
+
+        TelemetryHub.perfTimerState.value = state
+        TelemetryHub.time0to30.value = time0to30Sec
+        TelemetryHub.time0to60.value = time0to60Sec
+        TelemetryHub.timeEighthMile.value = timeEighthMileSec
+    }
+}
+
+class DriveScoreAndTripTracker(context: Context) {
+    private val prefs = context.getSharedPreferences("mxtelemetry_stats", Context.MODE_PRIVATE)
+
+    var currentTripMiles: Float = 0f
+        private set
+    var lifetimeMiles: Float = prefs.getFloat("lifetime_miles", 0f)
+        private set
+    var currentDriveScore: Float = 75.0f
+        private set
+    var overallScore: Float = prefs.getFloat("overall_score", 75.0f)
+        private set
+
+    private var lastTimestampMs = 0L
+    private var lastPedalPct = 0f
+    private var lastColdAbuseMs = 0L
+    private var lastThrottleSpikeMs = 0L
+    private var lastWarmRewardMs = 0L
+
+    private var wasDecoupled = false
+    private var lastShiftTargetRpm: Float? = null
+
+    fun resetTrip() {
+        currentTripMiles = 0f
+        currentDriveScore = 75.0f
+        wasDecoupled = false
+        lastShiftTargetRpm = null
+        TelemetryHub.tripMiles.value = 0f
+        TelemetryHub.currentDriveScore.value = 75.0f
+        TelemetryHub.currentRatingTier.value = DriverRatingTier.fromPoints(75.0f)
+    }
+
+    fun resetLifetimeOdo() {
+        lifetimeMiles = 0f
+        prefs.edit().putFloat("lifetime_miles", 0f).apply()
+        TelemetryHub.lifetimeMiles.value = 0f
+    }
+
+    fun update(t: TelemetryData) {
+        val nowMs = t.timestampMs
+        val isCurrentlyDecoupled = t.isDecoupled || t.clutchPedalPct > 50f
+
+        if (lastTimestampMs > 0L && nowMs > lastTimestampMs) {
+            val dtSec = (nowMs - lastTimestampMs) / 1000f
+            if (dtSec in 0.001f..2.0f) {
+                val dMiles = t.speedMph * (dtSec / 3600f)
+                currentTripMiles += dMiles
+                lifetimeMiles += dMiles
+
+                // 1. Throttle & Clutch Smoothness: Suppress throttle-spike penalty if in Track Mode, clutch in, or decoupled
+                val isTrackMode = TelemetryHub.trackMode.value
+                val pedalPct = t.pedalPct ?: 0f
+                val pedalDelta = abs(pedalPct - lastPedalPct)
+                if (!isTrackMode && !isCurrentlyDecoupled && pedalDelta > 45f && dtSec < 0.15f && nowMs - lastThrottleSpikeMs > 3000L) {
+                    if (t.rpm < 1500f && t.speedMph > 15f) {
+                        currentDriveScore = (currentDriveScore - 1.0f).coerceIn(0f, 100f)
+                        lastThrottleSpikeMs = nowMs
+                    }
+                }
+
+                // 2. Mechanical Kindness (Warmup Protection)
+                val ectC = t.coolantTempC
+                if (ectC != null && ectC > 0f) {
+                    if (ectC < 65f && t.rpm > 4000f && nowMs - lastColdAbuseMs > 5000L) {
+                        currentDriveScore = (currentDriveScore - 4.0f).coerceIn(0f, 100f)
+                        lastColdAbuseMs = nowMs
+                    } else if (ectC >= 75f && nowMs - lastWarmRewardMs > 60000L) {
+                        currentDriveScore = (currentDriveScore + 0.2f).coerceIn(0f, 100f)
+                        lastWarmRewardMs = nowMs
+                    }
+                }
+
+                // 3. Clutch-Release Rev-Match Shift Evaluation (Evaluated ONCE upon clutch release re-engaging gear > 1800 RPM)
+                if (isCurrentlyDecoupled) {
+                    wasDecoupled = true
+                    if (t.targetDownshiftRpm != null) {
+                        lastShiftTargetRpm = t.targetDownshiftRpm
+                    }
+                } else if (wasDecoupled) {
+                    wasDecoupled = false
+                    val targetRpm = lastShiftTargetRpm
+                    if (targetRpm != null && t.rpm >= 1800f && t.calculatedGear != "N") {
+                        val deltaRpm = abs(t.rpm - targetRpm)
+                        if (deltaRpm <= 250f) {
+                            currentDriveScore = (currentDriveScore + 1.5f).coerceIn(0f, 100f)
+                        } else if (deltaRpm <= 450f) {
+                            currentDriveScore = (currentDriveScore + 0.5f).coerceIn(0f, 100f)
+                        } else if (deltaRpm > 600f) {
+                            currentDriveScore = (currentDriveScore - 1.0f).coerceIn(0f, 100f)
+                        }
+                    }
+                    lastShiftTargetRpm = null
+                }
+
+                overallScore = (overallScore * 0.999f + currentDriveScore * 0.001f).coerceIn(0f, 100f)
+            }
+        }
+
+        lastTimestampMs = nowMs
+        lastPedalPct = t.pedalPct ?: 0f
+
+        TelemetryHub.tripMiles.value = currentTripMiles
+        TelemetryHub.lifetimeMiles.value = lifetimeMiles
+        TelemetryHub.currentDriveScore.value = currentDriveScore
+        TelemetryHub.overallScore.value = overallScore
+
+        TelemetryHub.currentRatingTier.value = DriverRatingTier.fromPoints(currentDriveScore)
+        TelemetryHub.overallRatingTier.value = DriverRatingTier.fromPoints(overallScore)
+
+        if (currentTripMiles > 0f) {
+            prefs.edit()
+                .putFloat("lifetime_miles", lifetimeMiles)
+                .putFloat("overall_score", overallScore)
+                .apply()
+        }
     }
 }

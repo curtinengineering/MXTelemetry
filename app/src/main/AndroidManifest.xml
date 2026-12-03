@@ -60,6 +60,15 @@
             </intent-filter>
         </service>
 
+        <receiver
+            android:name=".CarBluetoothReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.bluetooth.device.action.ACL_CONNECTED" />
+                <action android:name="android.bluetooth.device.action.ACL_DISCONNECTED" />
+            </intent-filter>
+        </receiver>
+
         <!-- Lets the "Share latest CSV" button hand log files to other apps -->
         <provider
             android:name="androidx.core.content.FileProvider"

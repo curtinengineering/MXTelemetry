@@ -17,9 +17,11 @@ import kotlin.math.min
 
 /**
  * Compact GT7/S2000-style Multi-Function Display (MFD) Carousel Widget embedding:
- * - Page 0 (1/3): Live 2D Friction Circle G-Meter with crosshairs, peak hold dot, and G-value readouts.
- * - Page 1 (2/3): Thermals (Coolant ECT, Intake IAT, Engine Oil).
- * - Page 2 (3/3): Fuel & Eco / Diagnostics (Instant MPG, Fuel Flow GPH, MAF, Update Rate Hz).
+ * - Page 0 (1/4): Live 2D Friction Circle G-Meter with crosshairs, peak hold dot, and G-value readouts.
+ * - Page 1 (2/4): Thermals (Coolant ECT, Intake IAT, Engine Oil).
+ * - Page 2 (3/4): TPMS 4-Corner Tire Pressures & Temps.
+ * - Page 3 (4/4): Trip Odometer & Gran Turismo Driver Rating Tier.
+ * - Page 4 (5/5 Track Mode): Accel Timer (0-30, 0-60, 1/8 Mile).
  */
 class MfdCarouselView @JvmOverloads constructor(
     context: Context,
@@ -27,7 +29,7 @@ class MfdCarouselView @JvmOverloads constructor(
     defStyleAttr: Int = 0,
 ) : View(context, attrs, defStyleAttr) {
 
-    private var pageIndex = 0 // 0 = G-Force, 1 = Thermals, 2 = Fuel & Diagnostics
+    private var pageIndex = 0
 
     private var telemetryData: TelemetryData? = null
     private var pollHz: Float = 0f
@@ -36,6 +38,10 @@ class MfdCarouselView @JvmOverloads constructor(
 
     private var peakLatG: Float = 0f
     private var peakLongG: Float = 0f
+    private var peakHp: Float = 0f
+    private var peakTorque: Float = 0f
+    private var smoothedHp: Float = 0f
+    private var smoothedTorque: Float = 0f
     private var peakHoldTimeMs: Long = 0L
 
     private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -55,8 +61,8 @@ class MfdCarouselView @JvmOverloads constructor(
     }
 
     private val headerTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#00E5FF") // GT Cyan
-        textSize = 22f // ~16sp bold
+        color = Color.parseColor("#FFB300") // Amber Yellow
+        textSize = 22f
         typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         textAlign = Paint.Align.CENTER
     }
@@ -69,7 +75,7 @@ class MfdCarouselView @JvmOverloads constructor(
 
     private val valuePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.WHITE
-        textSize = 26f
+        textSize = 24f
         typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
         textAlign = Paint.Align.RIGHT
     }
@@ -83,9 +89,21 @@ class MfdCarouselView @JvmOverloads constructor(
         style = Paint.Style.FILL
     }
 
+    private val barBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#161B22")
+        style = Paint.Style.FILL
+    }
+
+    private val barFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+    }
+
+    private val trackRect = RectF()
+    private val fillRect = RectF()
+
     // G-Meter Drawing Paints
     private val gridPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#8B949E") // Bright white-gray crosshairs
+        color = Color.parseColor("#8B949E")
         style = Paint.Style.STROKE
         strokeWidth = 2f
     }
@@ -98,23 +116,23 @@ class MfdCarouselView @JvmOverloads constructor(
     }
 
     private val liveDotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#00E5FF")
+        color = Color.parseColor("#D31120") // Soul Red
         style = Paint.Style.FILL
     }
 
     private val liveDotGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#4000E5FF")
+        color = Color.parseColor("#40D31120")
         style = Paint.Style.FILL
     }
 
     private val peakDotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#FF9100")
+        color = Color.parseColor("#FFB300")
         style = Paint.Style.STROKE
         strokeWidth = 3f
     }
 
     private val gValueTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#FFFFFF") // 14sp bold white
+        color = Color.parseColor("#FFFFFF")
         textSize = 20f
         typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
     }
@@ -140,6 +158,10 @@ class MfdCarouselView @JvmOverloads constructor(
     fun resetPeaks() {
         peakLatG = 0f
         peakLongG = 0f
+        peakHp = 0f
+        peakTorque = 0f
+        smoothedHp = 0f
+        smoothedTorque = 0f
         invalidate()
     }
 
@@ -153,12 +175,13 @@ class MfdCarouselView @JvmOverloads constructor(
             performClick()
             val x = event.x
             val w = width.toFloat()
+            val maxPages = if (TelemetryHub.trackMode.value) 5 else 4
             if (x < (w * 0.25f)) {
-                pageIndex = (pageIndex + 2) % 3
+                pageIndex = (pageIndex + maxPages - 1) % maxPages
                 invalidate()
                 return true
             } else if (x > (w * 0.75f)) {
-                pageIndex = (pageIndex + 1) % 3
+                pageIndex = (pageIndex + 1) % maxPages
                 invalidate()
                 return true
             }
@@ -182,10 +205,13 @@ class MfdCarouselView @JvmOverloads constructor(
         val headerRect = RectF(padding, padding, w - padding, padding + 36f)
         canvas.drawRoundRect(headerRect, 12f, 12f, headerBgPaint)
 
+        val totalPages = if (TelemetryHub.trackMode.value) 5 else 4
         val title = when (pageIndex) {
-            0 -> "◀ MFD: G-FORCE (1/3) ▶"
-            1 -> "◀ MFD: THERMALS (2/3) ▶"
-            else -> "◀ MFD: FUEL & ECO (3/3) ▶"
+            0 -> "◀ MFD: G-FORCE (1/$totalPages) ▶"
+            1 -> "◀ MFD: THERMALS (2/$totalPages) ▶"
+            2 -> "◀ MFD: TPMS TIRES (3/$totalPages) ▶"
+            3 -> "◀ MFD: TRIP & RATING (4/$totalPages) ▶"
+            else -> "◀ MFD: ACCEL TIMER (5/5) ▶"
         }
         canvas.drawText(title, w / 2f, padding + 26f, headerTextPaint)
 
@@ -241,14 +267,10 @@ class MfdCarouselView @JvmOverloads constructor(
                     canvas.drawCircle(dotX, dotY, 7f, liveDotPaint)
 
                     // G-Value Readouts at Bottom
-                    val latStr = String.format(Locale.US, "LAT:%+.2fG", lateralG)
-                    val longStr = String.format(Locale.US, "ACC:%+.2fG", longitudinalG)
-
-                    gValueTextPaint.textAlign = Paint.Align.LEFT
-                    canvas.drawText(latStr, padding + 12f, h - padding - 10f, gValueTextPaint)
-
-                    gValueTextPaint.textAlign = Paint.Align.RIGHT
-                    canvas.drawText(longStr, w - padding - 12f, h - padding - 10f, gValueTextPaint)
+                    gValueTextPaint.textSize = 18f
+                    gValueTextPaint.textAlign = Paint.Align.CENTER
+                    val gStr = String.format(Locale.US, "LAT: %+.2fG   ACC: %+.2fG", lateralG, longitudinalG)
+                    canvas.drawText(gStr, w / 2f, h - padding - 10f, gValueTextPaint)
                 }
             }
 
@@ -258,9 +280,12 @@ class MfdCarouselView @JvmOverloads constructor(
                 var startY = padding + 76f
                 val lineSpacing = 38f
 
-                val ectStr = t?.coolantTempC?.let { String.format(Locale.US, "%.0f °C (%.0f °F)", it, t.coolantTempF) } ?: "n/a"
-                val iatStr = t?.intakeTempC?.let { String.format(Locale.US, "%.0f °C (%.0f °F)", it, t.intakeTempF) } ?: "n/a"
-                val oilStr = t?.oilTempC?.let { String.format(Locale.US, "%.0f °C (%.0f °F)", it, t.oilTempF) } ?: "n/a"
+                val ectStr = t?.coolantTempC?.let { String.format(Locale.US, "%.0f°C (%.0f°F)", it, t.coolantTempF) } ?: "n/a"
+                val iatStr = t?.intakeTempC?.let { String.format(Locale.US, "%.0f°C (%.0f°F)", it, t.intakeTempF) } ?: "n/a"
+                val oilStr = t?.oilTempC?.let { String.format(Locale.US, "%.0f°C (%.0f°F)", it, t.oilTempF) } ?: "n/a"
+
+                labelPaint.textAlign = Paint.Align.LEFT
+                valuePaint.textAlign = Paint.Align.RIGHT
 
                 canvas.drawText("Coolant (ECT)", leftX, startY, labelPaint)
                 canvas.drawText(ectStr, rightX, startY, valuePaint)
@@ -274,26 +299,98 @@ class MfdCarouselView @JvmOverloads constructor(
                 canvas.drawText(oilStr, rightX, startY, valuePaint)
             }
 
-            else -> { // PAGE 2: FUEL & ECO / DIAGNOSTICS
+            2 -> { // PAGE 2: TPMS 4-CORNER TIRES
+                val tpms = TelemetryHub.tpmsData.value
+                val leftX = padding + 16f
+                val midX = w / 2f + 8f
+                val startY1 = padding + 80f
+                val startY2 = startY1 + 42f
+
+                valuePaint.textAlign = Paint.Align.LEFT
+                valuePaint.textSize = 22f
+
+                val flStr = tpms.flPsi?.let { String.format(Locale.US, "FL %.1fPSI", it) } ?: "FL -- PSI"
+                val frStr = tpms.frPsi?.let { String.format(Locale.US, "FR %.1fPSI", it) } ?: "FR -- PSI"
+                val rlStr = tpms.rlPsi?.let { String.format(Locale.US, "RL %.1fPSI", it) } ?: "RL -- PSI"
+                val rrStr = tpms.rrPsi?.let { String.format(Locale.US, "RR %.1fPSI", it) } ?: "RR -- PSI"
+
+                valuePaint.color = if ((tpms.flPsi ?: 30f) < 26f) Color.parseColor("#D31120") else Color.WHITE
+                canvas.drawText(flStr, leftX, startY1, valuePaint)
+
+                valuePaint.color = if ((tpms.frPsi ?: 30f) < 26f) Color.parseColor("#D31120") else Color.WHITE
+                canvas.drawText(frStr, midX, startY1, valuePaint)
+
+                valuePaint.color = if ((tpms.rlPsi ?: 30f) < 26f) Color.parseColor("#D31120") else Color.WHITE
+                canvas.drawText(rlStr, leftX, startY2, valuePaint)
+
+                valuePaint.color = if ((tpms.rrPsi ?: 30f) < 26f) Color.parseColor("#D31120") else Color.WHITE
+                canvas.drawText(rrStr, midX, startY2, valuePaint)
+            }
+
+            3 -> { // PAGE 3: TRIP ODOMETER & GRAN TURISMO DRIVER RATING TIER
                 val leftX = padding + 16f
                 val rightX = w - padding - 16f
-                var startY = padding + 76f
-                val lineSpacing = 38f
+                var startY = padding + 68f
+                val lineSpacing = 32f
 
-                val mpgStr = t?.instantMpg?.let { String.format(Locale.US, "%.1f MPG", it) } ?: "n/a"
-                val gphStr = t?.fuelRateGph?.let { String.format(Locale.US, "%.2f GPH", it) } ?: "n/a"
-                val hzStr = String.format(Locale.US, "%.1f Hz", pollHz)
+                labelPaint.textAlign = Paint.Align.LEFT
+                valuePaint.textAlign = Paint.Align.RIGHT
 
-                canvas.drawText("Instant MPG", leftX, startY, labelPaint)
-                canvas.drawText(mpgStr, rightX, startY, valuePaint)
-
-                startY += lineSpacing
-                canvas.drawText("Fuel Rate", leftX, startY, labelPaint)
-                canvas.drawText(gphStr, rightX, startY, valuePaint)
+                canvas.drawText("Trip Miles", leftX, startY, labelPaint)
+                valuePaint.color = Color.WHITE
+                canvas.drawText(String.format(Locale.US, "%.2f MI", TelemetryHub.tripMiles.value), rightX, startY, valuePaint)
 
                 startY += lineSpacing
-                canvas.drawText("Update Rate", leftX, startY, labelPaint)
-                canvas.drawText(hzStr, rightX, startY, valuePaint)
+                canvas.drawText("Lifetime Odo", leftX, startY, labelPaint)
+                canvas.drawText(String.format(Locale.US, "%.1f MI", TelemetryHub.lifetimeMiles.value), rightX, startY, valuePaint)
+
+                startY += lineSpacing
+                val curTier = DriverRatingTier.fromPoints(TelemetryHub.currentDriveScore.value)
+                valuePaint.color = curTier.colorInt
+                canvas.drawText("Drive Rating", leftX, startY, labelPaint)
+                canvas.drawText("${curTier.letter} (${String.format(Locale.US, "%.0f", TelemetryHub.currentDriveScore.value)})", rightX, startY, valuePaint)
+
+                startY += lineSpacing
+                val overallTier = DriverRatingTier.fromPoints(TelemetryHub.overallScore.value)
+                valuePaint.color = overallTier.colorInt
+                canvas.drawText("Overall Rating", leftX, startY, labelPaint)
+                canvas.drawText("${overallTier.letter} (${String.format(Locale.US, "%.0f", TelemetryHub.overallScore.value)})", rightX, startY, valuePaint)
+            }
+
+            else -> { // PAGE 4: ACCEL TIMER
+                val leftX = padding + 16f
+                val rightX = w - padding - 16f
+                var startY = padding + 68f
+                val lineSpacing = 32f
+
+                labelPaint.textAlign = Paint.Align.LEFT
+                valuePaint.textAlign = Paint.Align.RIGHT
+
+                val st = TelemetryHub.perfTimerState.value
+                val stStr = when (st) {
+                    PerfTimerState.ARMED -> "ARMED"
+                    PerfTimerState.TIMING -> "TIMING..."
+                    PerfTimerState.COMPLETE -> "COMPLETE"
+                    else -> "READY"
+                }
+
+                valuePaint.color = when (st) {
+                    PerfTimerState.ARMED -> Color.parseColor("#FFB300")
+                    PerfTimerState.TIMING -> Color.parseColor("#00E676")
+                    PerfTimerState.COMPLETE -> Color.parseColor("#00E5FF")
+                    else -> Color.WHITE
+                }
+
+                canvas.drawText("0-30 MPH", leftX, startY, labelPaint)
+                canvas.drawText(TelemetryHub.time0to30.value?.let { String.format(Locale.US, "%.2f S", it) } ?: stStr, rightX, startY, valuePaint)
+
+                startY += lineSpacing
+                canvas.drawText("0-60 MPH", leftX, startY, labelPaint)
+                canvas.drawText(TelemetryHub.time0to60.value?.let { String.format(Locale.US, "%.2f S", it) } ?: "--.-- S", rightX, startY, valuePaint)
+
+                startY += lineSpacing
+                canvas.drawText("1/8 MILE", leftX, startY, labelPaint)
+                canvas.drawText(TelemetryHub.timeEighthMile.value?.let { String.format(Locale.US, "%.2f S", it) } ?: "--.-- S", rightX, startY, valuePaint)
             }
         }
 
@@ -303,10 +400,10 @@ class MfdCarouselView @JvmOverloads constructor(
         val dotCenterX = w / 2f
         val dotY = h - padding - 8f
 
-        for (i in 0..2) {
-            val dx = dotCenterX + (i - 1) * dotSpacing
+        for (i in 0 until totalPages) {
+            val dx = dotCenterX + (i - (totalPages - 1) / 2f) * dotSpacing
             if (i == pageIndex) {
-                dotPaint.color = Color.parseColor("#00E5FF")
+                dotPaint.color = Color.parseColor("#FFB300")
                 canvas.drawCircle(dx, dotY, dotRadius + 1.5f, dotPaint)
             } else {
                 dotPaint.color = Color.parseColor("#37474F")

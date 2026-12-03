@@ -1,5 +1,6 @@
 package com.curtinengineering.mxtelemetry.car
 
+import android.content.Context
 import android.graphics.Rect
 import androidx.car.app.AppManager
 import androidx.car.app.CarContext
@@ -11,17 +12,27 @@ import androidx.car.app.model.ActionStrip
 import androidx.car.app.model.Template
 import androidx.car.app.navigation.model.NavigationTemplate
 import androidx.lifecycle.lifecycleScope
+import com.curtinengineering.mxtelemetry.Mode
+import com.curtinengineering.mxtelemetry.ObdBluetoothService
+import com.curtinengineering.mxtelemetry.TelemetryHub
 
 /**
  * Android Auto Screen implementation registering SurfaceCallback to receive the car's hardware surface,
  * providing a minimal 1-item ActionStrip ("MFD") required by NavigationTemplate,
- * and rendering our digital cluster HUD onto the car's display safely.
+ * auto-connecting to the saved OBD adapter MAC address on boot, and rendering our digital cluster HUD safely.
  */
 class ClusterScreen(carContext: CarContext) : Screen(carContext), SurfaceCallback {
 
     init {
         try {
             carContext.getCarService(AppManager::class.java).setSurfaceCallback(this)
+
+            // Auto-connect to saved OBD-II adapter MAC address on Android Auto startup
+            val prefs = carContext.getSharedPreferences("mxtelemetry_prefs", Context.MODE_PRIVATE)
+            val lastMac = prefs.getString("last_mac", null)
+            if (!lastMac.isNullOrBlank() && TelemetryHub.mode.value == Mode.IDLE) {
+                ObdBluetoothService.send(carContext, ObdBluetoothService.ACTION_START_BT, lastMac)
+            }
         } catch (e: Exception) {
             e.printStackTrace()
         }

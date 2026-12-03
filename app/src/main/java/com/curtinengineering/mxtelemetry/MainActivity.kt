@@ -11,22 +11,14 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
-import android.media.AudioAttributes
-import android.media.AudioFormat
-import android.media.AudioTrack
 import android.os.Build
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
-import android.os.SystemClock
-import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.PopupMenu
 import android.widget.ProgressBar
-import android.widget.ScrollView
 import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
@@ -50,17 +42,12 @@ import kotlin.math.roundToInt
 
 class MainActivity : AppCompatActivity(), SensorEventListener {
 
-    private lateinit var btnStyleGt7: Button
-    private lateinit var btnStyleGt4: Button
     private lateinit var btnOrientation: Button
-    private lateinit var btnShiftBeep: Button
-    private lateinit var layoutGt7Hud: View
-    private lateinit var layoutGt4Cluster: View
+    private lateinit var swTrackMode: SwitchCompat
 
     private lateinit var shiftLightStrip: ShiftLightStripView
     private lateinit var s2000TachView: S2000TachView
     private lateinit var mfdCarouselView: MfdCarouselView
-    private lateinit var gt4ClusterView: GT4ClusterView
 
     private lateinit var tvSpeed: TextView
     private lateinit var tvGear: TextView
@@ -71,6 +58,10 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     private lateinit var btnTare: Button
     private lateinit var btnResetPeaks: Button
 
+    private lateinit var cardSummary: View
+    private lateinit var tvSummaryStats: TextView
+    private lateinit var btnShareLog: Button
+
     private lateinit var pbThrottle: ProgressBar
     private lateinit var pbBrake: ProgressBar
     private lateinit var pbClutch: ProgressBar
@@ -78,39 +69,10 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     private lateinit var tvBrakeBarLabel: TextView
     private lateinit var tvClutchBarLabel: TextView
 
-    private lateinit var layoutUtilityContent: View
-    private lateinit var cardUtility: View
-
     private lateinit var tvStatus: TextView
     private lateinit var swDemo: SwitchCompat
     private lateinit var spDevices: Spinner
     private lateinit var btnConnect: Button
-    private lateinit var btnLog: Button
-    private lateinit var btnShare: Button
-    private lateinit var btnClear: Button
-
-    private lateinit var tvInfo: TextView
-    private lateinit var svRaw: ScrollView
-    private lateinit var tvRaw: TextView
-
-    private lateinit var tvBrightnessOverlay: TextView
-    private lateinit var vBrightnessEdgeStrip: View
-    private val brightnessHandler = Handler(Looper.getMainLooper())
-    private val hideBrightnessRunnable = Runnable {
-        tvBrightnessOverlay.animate()
-            .alpha(0f)
-            .setDuration(300L)
-            .withEndAction { tvBrightnessOverlay.visibility = View.GONE }
-    }
-    private var initialY = 0f
-    private var isAdjustingBrightness = false
-
-    private var activeStyleIndex = 1 // 1 = GT7 Modern, 2 = GT4 Classic
-
-    private var shiftBeepTrack: AudioTrack? = null
-    private var beepSoundBuffer: ShortArray? = null
-    private var isShiftBeepEnabled = true
-    private var lastBeepTimeMs = 0L
 
     private var sensorManager: SensorManager? = null
     private var accelSensor: Sensor? = null
@@ -122,6 +84,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     private var sessionMaxLatG = 0f
     private var sessionMaxDecelG = 0f
     private var sessionPeakRpm = 0f
+    private var sessionPeakHp = 0f
 
     private var devices: List<BluetoothDevice> = emptyList()
 
@@ -146,17 +109,13 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             insets
         }
 
-        btnStyleGt7 = findViewById(R.id.btnStyleGt7)
-        btnStyleGt4 = findViewById(R.id.btnStyleGt4)
         btnOrientation = findViewById(R.id.btnOrientation)
-        btnShiftBeep = findViewById(R.id.btnShiftBeep)
-        layoutGt7Hud = findViewById(R.id.layoutGt7Hud)
-        layoutGt4Cluster = findViewById(R.id.layoutGt4Cluster)
+        swTrackMode = findViewById(R.id.swTrackMode)
+        swDemo = findViewById(R.id.swDemo)
 
         shiftLightStrip = findViewById(R.id.shiftLightStrip)
         s2000TachView = findViewById(R.id.s2000Tach)
         mfdCarouselView = findViewById(R.id.mfdCarousel)
-        gt4ClusterView = findViewById(R.id.gt4ClusterView)
 
         tvSpeed = findViewById(R.id.tvSpeed)
         tvGear = findViewById(R.id.tvGear)
@@ -167,6 +126,10 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         btnTare = findViewById(R.id.btnTare)
         btnResetPeaks = findViewById(R.id.btnResetPeaks)
 
+        cardSummary = findViewById(R.id.cardSummary)
+        tvSummaryStats = findViewById(R.id.tvSummaryStats)
+        btnShareLog = findViewById(R.id.btnShareLog)
+
         pbThrottle = findViewById(R.id.pbThrottle)
         pbBrake = findViewById(R.id.pbBrake)
         pbClutch = findViewById(R.id.pbClutch)
@@ -174,32 +137,40 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         tvBrakeBarLabel = findViewById(R.id.tvBrakeBarLabel)
         tvClutchBarLabel = findViewById(R.id.tvClutchBarLabel)
 
-        cardUtility = findViewById(R.id.cardUtility)
-        layoutUtilityContent = findViewById(R.id.layoutUtilityContent)
-
         tvStatus = findViewById(R.id.tvStatus)
-        swDemo = findViewById(R.id.swDemo)
         spDevices = findViewById(R.id.spDevices)
         btnConnect = findViewById(R.id.btnConnect)
-        btnLog = findViewById(R.id.btnLog)
-        btnShare = findViewById(R.id.btnShare)
-        btnClear = findViewById(R.id.btnClear)
 
-        tvInfo = findViewById(R.id.tvInfo)
-        svRaw = findViewById(R.id.svRaw)
-        tvRaw = findViewById(R.id.tvRaw)
+        // Track Mode Toggle Switch
+        val prefs = getSharedPreferences("mxtelemetry_prefs", MODE_PRIVATE)
+        val savedTrackMode = prefs.getBoolean("track_mode", false)
+        swTrackMode.isChecked = savedTrackMode
+        TelemetryHub.trackMode.value = savedTrackMode
 
-        // Initialize Low-Latency PCM AudioTrack Sine Wave Shift Beep
-        initBeepAudio()
+        swTrackMode.setOnCheckedChangeListener { _, isChecked ->
+            prefs.edit().putBoolean("track_mode", isChecked).apply()
+            TelemetryHub.trackMode.value = isChecked
+            toast(if (isChecked) "Track Mode Enabled (GPS + Accel Timer)" else "Street Mode Enabled")
+        }
+
+        // Demo Mode Toggle Switch
+        swDemo.setOnClickListener {
+            if (swDemo.isChecked) {
+                if (!hasBtPermission()) {
+                    swDemo.isChecked = false
+                    requestMissingPermissions()
+                    return@setOnClickListener
+                }
+                ObdBluetoothService.send(this, ObdBluetoothService.ACTION_START_DEMO)
+            } else {
+                ObdBluetoothService.send(this, ObdBluetoothService.ACTION_STOP)
+            }
+        }
 
         // Native Hardware Accelerometer Sensor Initialization
         sensorManager = getSystemService(SensorManager::class.java)
         accelSensor = sensorManager?.getDefaultSensor(Sensor.TYPE_LINEAR_ACCELERATION)
             ?: sensorManager?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
-
-        // Theme / Style Pill Selectors
-        btnStyleGt7.setOnClickListener { setGaugeStyle(1) }
-        btnStyleGt4.setOnClickListener { setGaugeStyle(2) }
 
         // On-Screen Orientation Lock PopupMenu Anchor
         btnOrientation.setOnClickListener { v ->
@@ -211,15 +182,15 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                 when (item.itemId) {
                     1 -> {
                         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR
-                        btnOrientation.text = "ROTATE: AUTO ▾"
+                        btnOrientation.text = "ROTATE ▾"
                     }
                     2 -> {
                         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
-                        btnOrientation.text = "ROTATE: LAND ▾"
+                        btnOrientation.text = "LAND ▾"
                     }
                     3 -> {
                         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-                        btnOrientation.text = "ROTATE: PORT ▾"
+                        btnOrientation.text = "PORT ▾"
                     }
                 }
                 true
@@ -227,20 +198,10 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             popup.show()
         }
 
-        // Speaker Mute/Unmute Shift Beep Toggle Button with Immediate Audio Test Chirp
-        btnShiftBeep.setOnClickListener {
-            isShiftBeepEnabled = !isShiftBeepEnabled
-            btnShiftBeep.text = if (isShiftBeepEnabled) "BEEP: ON" else "BEEP: OFF"
-            btnShiftBeep.setTextColor(if (isShiftBeepEnabled) 0xFF00E676.toInt() else 0xFF8A99AD.toInt())
-            if (isShiftBeepEnabled) {
-                triggerShiftBeep()
-            }
-        }
-
         // Tare / Zero-G Calibration Touch Action
         btnTare.setOnClickListener {
-            latGOffset = rawLatG
-            longGOffset = rawLongG
+            TelemetryHub.latGOffset += TelemetryHub.latestSensorLatG
+            TelemetryHub.longGOffset += TelemetryHub.latestSensorLongG
             toast("G-Meter Calibrated (Zero G set)")
         }
 
@@ -249,192 +210,56 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             sessionMaxLatG = 0f
             sessionMaxDecelG = 0f
             sessionPeakRpm = 0f
+            sessionPeakHp = 0f
             mfdCarouselView.resetPeaks()
+            com.curtinengineering.mxtelemetry.car.CarClusterRenderer.resetPeaks()
             updatePeakBadgeText()
             toast("Session peaks reset")
         }
 
-        // Long-Press Session Peak Bar to reveal/hide Utility & Diagnostics panel when parked
-        val layoutSessionPeaks = findViewById<View>(R.id.layoutSessionPeaks)
-        layoutSessionPeaks.setOnLongClickListener {
-            cardUtility.visibility = if (cardUtility.visibility == View.GONE) View.VISIBLE else View.GONE
-            toast(if (cardUtility.visibility == View.VISIBLE) "Diagnostics Panel Opened" else "Diagnostics Panel Hidden")
+        btnResetPeaks.setOnLongClickListener {
+            DriveScoreAndTripTracker(this).resetLifetimeOdo()
+            toast("Lifetime Odometer & Trip reset")
             true
         }
 
-        swDemo.setOnClickListener {
-            if (swDemo.isChecked) {
-                if (!hasBtPermission()) {
-                    swDemo.isChecked = false
-                    requestMissingPermissions()
-                    return@setOnClickListener
-                }
-                ObdBluetoothService.send(this, ObdBluetoothService.ACTION_START_DEMO)
-                swDemo.isChecked = false   // the mode flow turns it on once the service really starts
-            } else {
-                ObdBluetoothService.send(this, ObdBluetoothService.ACTION_STOP)
-            }
-        }
+        btnShareLog.setOnClickListener { shareLatestLog() }
 
         btnConnect.setOnClickListener {
             when (TelemetryHub.mode.value) {
                 Mode.BLUETOOTH -> ObdBluetoothService.send(this, ObdBluetoothService.ACTION_STOP)
-                Mode.DEMO -> toast("Turn demo mode off first")
+                Mode.DEMO -> {
+                    ObdBluetoothService.send(this, ObdBluetoothService.ACTION_STOP)
+                    swDemo.isChecked = false
+                }
                 Mode.IDLE -> {
                     if (!hasBtPermission()) { requestMissingPermissions(); return@setOnClickListener }
                     val d = devices.getOrNull(spDevices.selectedItemPosition)
                     if (d == null) { toast("Pair the vLinker in Android's Bluetooth settings first"); return@setOnClickListener }
+                    getSharedPreferences("mxtelemetry_prefs", MODE_PRIVATE).edit().putString("last_mac", d.address).apply()
                     ObdBluetoothService.send(this, ObdBluetoothService.ACTION_START_BT, d.address)
                 }
             }
         }
-
-        btnLog.setOnClickListener {
-            val action = if (TelemetryHub.logging.value) ObdBluetoothService.ACTION_STOP_LOG
-            else ObdBluetoothService.ACTION_START_LOG
-            ObdBluetoothService.send(this, action)
-        }
-
-        btnShare.setOnClickListener { shareLatestLog() }
-        btnClear.setOnClickListener { TelemetryHub.clearRaw() }
 
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 launch { TelemetryHub.telemetry.collect { renderTelemetry(it) } }
                 launch { TelemetryHub.mode.collect { renderControls() } }
                 launch { TelemetryHub.logging.collect { renderControls() } }
-                launch { TelemetryHub.status.collect { tvStatus.text = it } }
-                launch { TelemetryHub.raw.collect { renderRaw(it) } }
-                launch {
-                    combine(TelemetryHub.pollHz, TelemetryHub.supportedPids) { hz, pids -> hz to pids }
-                        .collect { (hz, pids) -> renderInfo(hz, pids) }
-                }
+                launch { TelemetryHub.status.collect { updateStatusPill(it) } }
             }
         }
 
         if (missingPermissions().isNotEmpty()) requestMissingPermissions()
-    }
-
-    private fun initBeepAudio() {
-        try {
-            val sampleRate = 44100
-            val numSamples = (sampleRate * 0.12).toInt() // 120ms beep
-            beepSoundBuffer = ShortArray(numSamples)
-            val freqOfTone = 2000.0 // 2 kHz crisp prompt tone
-
-            for (i in 0 until numSamples) {
-                val sample = Math.sin(2.0 * Math.PI * i.toDouble() / (sampleRate / freqOfTone))
-                beepSoundBuffer!![i] = (sample * 32767).toInt().toShort()
-            }
-
-            val bufferSize = AudioTrack.getMinBufferSize(
-                sampleRate,
-                AudioFormat.CHANNEL_OUT_MONO,
-                AudioFormat.ENCODING_PCM_16BIT
-            )
-
-            val audioAttributes = AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_ALARM)
-                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                .build()
-
-            val audioFormat = AudioFormat.Builder()
-                .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                .setSampleRate(sampleRate)
-                .build()
-
-            shiftBeepTrack = AudioTrack.Builder()
-                .setAudioAttributes(audioAttributes)
-                .setAudioFormat(audioFormat)
-                .setBufferSizeInBytes(bufferSize)
-                .setTransferMode(AudioTrack.MODE_STREAM)
-                .build()
-
-            shiftBeepTrack?.play()
-        } catch (e: Exception) {
-            e.printStackTrace()
-        }
-    }
-
-    private fun triggerShiftBeep() {
-        if (!isShiftBeepEnabled) return
-        val now = SystemClock.elapsedRealtime()
-        if (now - lastBeepTimeMs > 600L) {
-            lastBeepTimeMs = now
-            beepSoundBuffer?.let { buffer ->
-                shiftBeepTrack?.write(buffer, 0, buffer.size)
-            }
-        }
-    }
-
-    override fun dispatchTouchEvent(ev: MotionEvent?): Boolean {
-        if (ev != null) {
-            when (ev.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    if (ev.x < resources.displayMetrics.widthPixels * 0.18f) {
-                        initialY = ev.y
-                        isAdjustingBrightness = true
-                        vBrightnessEdgeStrip.animate().alpha(0.8f).setDuration(150L)
-                    }
-                }
-                MotionEvent.ACTION_MOVE -> {
-                    if (isAdjustingBrightness) {
-                        val deltaY = initialY - ev.y
-                        val lp = window.attributes
-                        val currentBrightness = if (lp.screenBrightness < 0f) 0.8f else lp.screenBrightness
-                        val newBrightness = (currentBrightness + (deltaY / 800f)).coerceIn(0.05f, 1.0f)
-
-                        lp.screenBrightness = newBrightness
-                        window.attributes = lp
-
-                        val pct = (newBrightness * 100).roundToInt()
-                        showBrightnessOverlay(pct)
-                        initialY = ev.y
-                        return true
-                    }
-                }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    if (isAdjustingBrightness) {
-                        vBrightnessEdgeStrip.animate().alpha(0f).setDuration(300L)
-                    }
-                    isAdjustingBrightness = false
-                }
-            }
-        }
-        return super.dispatchTouchEvent(ev)
-    }
-
-    private fun showBrightnessOverlay(pct: Int) {
-        tvBrightnessOverlay.text = "☀ BRIGHTNESS: $pct%"
-        tvBrightnessOverlay.bringToFront()
-        tvBrightnessOverlay.animate().cancel()
-        tvBrightnessOverlay.alpha = 1.0f
-        tvBrightnessOverlay.visibility = View.VISIBLE
-
-        brightnessHandler.removeCallbacks(hideBrightnessRunnable)
-        brightnessHandler.postDelayed(hideBrightnessRunnable, 1200L)
-    }
-
-    private fun setGaugeStyle(styleIndex: Int) {
-        activeStyleIndex = styleIndex
-        if (styleIndex == 1) {
-            layoutGt7Hud.visibility = View.VISIBLE
-            layoutGt4Cluster.visibility = View.GONE
-            btnStyleGt7.setTextColor(0xFF00E5FF.toInt())
-            btnStyleGt4.setTextColor(0xFF8A99AD.toInt())
-        } else {
-            layoutGt7Hud.visibility = View.GONE
-            layoutGt4Cluster.visibility = View.VISIBLE
-            btnStyleGt7.setTextColor(0xFF8A99AD.toInt())
-            btnStyleGt4.setTextColor(0xFF00E5FF.toInt())
-        }
+        updatePostDriveSummary()
     }
 
     override fun onResume() {
         super.onResume()
         if (TelemetryHub.mode.value == Mode.IDLE) refreshDevices()
         renderControls()
+        updatePostDriveSummary()
         accelSensor?.let {
             sensorManager?.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME)
         }
@@ -445,19 +270,11 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         sensorManager?.unregisterListener(this)
     }
 
-    override fun onDestroy() {
-        super.onDestroy()
-        shiftBeepTrack?.stop()
-        shiftBeepTrack?.release()
-        shiftBeepTrack = null
-    }
-
     override fun onSensorChanged(event: SensorEvent?) {
         if (event == null) return
         val rawX = event.values[0] / 9.80665f
         val rawY = event.values[1] / 9.80665f
 
-        // Low-pass filter for road vibration noise
         rawLatG += (rawX - rawLatG) * 0.15f
         rawLongG += (rawY - rawLongG) * 0.15f
 
@@ -526,7 +343,10 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         val names = devices.map { "${it.name ?: "Unknown"}  (${it.address})" }
             .ifEmpty { listOf("(no paired devices - pair the vLinker in Android settings)") }
         spDevices.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, names)
-        val guess = devices.indexOfFirst {
+        val lastMac = getSharedPreferences("mxtelemetry_prefs", MODE_PRIVATE).getString("last_mac", null)
+        val savedIndex = if (!lastMac.isNullOrBlank()) devices.indexOfFirst { it.address == lastMac } else -1
+
+        val guess = if (savedIndex >= 0) savedIndex else devices.indexOfFirst {
             val n = (it.name ?: "").lowercase()
             "vlink" in n || "obd" in n || "elm" in n
         }
@@ -535,55 +355,89 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
 
     // ---------------------------------------------------------------- rendering
 
+    private fun updateStatusPill(status: String) {
+        val mode = TelemetryHub.mode.value
+        when (mode) {
+            Mode.BLUETOOTH -> {
+                tvStatus.text = "CONNECTED"
+                tvStatus.setTextColor(0xFF00E676.toInt())
+            }
+            Mode.DEMO -> {
+                tvStatus.text = "DEMO MODE"
+                tvStatus.setTextColor(0xFFFFB300.toInt())
+            }
+            Mode.IDLE -> {
+                tvStatus.text = "STANDBY"
+                tvStatus.setTextColor(0xFF00E5FF.toInt())
+            }
+        }
+    }
+
     private fun renderControls() {
         val mode = TelemetryHub.mode.value
         swDemo.isChecked = mode == Mode.DEMO
-        swDemo.isEnabled = mode != Mode.BLUETOOTH
-        btnConnect.text = if (mode == Mode.BLUETOOTH) "Disconnect" else "Connect"
-        btnConnect.isEnabled = mode != Mode.DEMO
+        btnConnect.text = if (mode == Mode.BLUETOOTH) "DISCONNECT" else if (mode == Mode.DEMO) "STOP DEMO" else "CONNECT"
         spDevices.isEnabled = mode == Mode.IDLE
-        btnLog.isEnabled = mode != Mode.IDLE
-        btnLog.text = if (TelemetryHub.logging.value) "Stop logging" else "Start logging"
 
-        // Screen Wakelock: Keep display awake when active
         if (mode != Mode.IDLE || TelemetryHub.logging.value) {
             window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            cardSummary.visibility = View.GONE
         } else {
             window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            cardSummary.visibility = View.VISIBLE
         }
     }
 
     private fun updatePeakBadgeText() {
         tvPeakBadges.text = String.format(
             Locale.US,
-            "MAX LAT: %.2fG  |  MAX DECEL: %.2fG  |  PEAK RPM: %,.0f",
+            "MAX LAT: %.2fG  |  MAX DECEL: %.2fG  |  PEAK HP: %.0f  |  PEAK RPM: %,.0f",
             sessionMaxLatG,
             sessionMaxDecelG,
+            sessionPeakHp,
             sessionPeakRpm
         )
+    }
+
+    private fun updatePostDriveSummary() {
+        val logsDir = CsvLogger.getLogDirectory(this)
+        val latestFile = logsDir.listFiles()?.filter { it.name.endsWith(".csv") }?.maxByOrNull { it.lastModified() }
+        if (latestFile != null && latestFile.exists()) {
+            val trip = TelemetryHub.tripMiles.value
+            val ratingLetter = DriverRatingTier.fromPoints(TelemetryHub.currentDriveScore.value).letter
+            tvSummaryStats.text = String.format(
+                Locale.US,
+                "Log: %s\nDistance: %.2f mi  |  Peak RPM: %,.0f  |  Max G: %.2fG\nDriver Rating: %s (%.0f pts)",
+                latestFile.name,
+                trip,
+                sessionPeakRpm,
+                sessionMaxLatG,
+                ratingLetter,
+                TelemetryHub.currentDriveScore.value
+            )
+        } else {
+            tvSummaryStats.text = "No recorded drive logs found yet."
+        }
     }
 
     private fun renderTelemetry(t: TelemetryData?) {
         if (t == null) return
 
-        // Update Primary Driving Cluster (Speed + Gear + RPM)
         val speedMph = t.speedKmh * 0.621371f
         tvSpeed.text = String.format(Locale.US, "%.0f", speedMph)
         tvGear.text = t.calculatedGear
         tvRpm.text = String.format(Locale.US, "%,.0f RPM", t.rpm)
 
         if (t.rpm >= t.dynamicRedlineRpm) {
-            cardGear.setCardBackgroundColor(0xFFD50000.toInt())
+            cardGear.setCardBackgroundColor(0xFFD31120.toInt())
             cardGear.strokeColor = 0xFFFFFFFF.toInt()
         } else {
             cardGear.setCardBackgroundColor(0xFF0D1117.toInt())
-            cardGear.strokeColor = 0xFF00E5FF.toInt()
+            cardGear.strokeColor = 0xFFD31120.toInt()
         }
 
-        // 1. Shift Light Strip
         shiftLightStrip.setRpm(t.rpm, t.dynamicRedlineRpm)
 
-        // 2. Honda S2000 Segmented Tachometer & Readout
         s2000TachView.setTelemetry(
             t.rpm,
             t.speedKmh,
@@ -594,34 +448,20 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             t.dynamicRedlineRpm
         )
 
-        // 3. Active Calibrated Accelerometer G-Forces
         val activeLatG = if (TelemetryHub.mode.value == Mode.DEMO) t.lateralG else (rawLatG - latGOffset)
         val activeLongG = if (TelemetryHub.mode.value == Mode.DEMO) t.longitudinalG else (rawLongG - longGOffset)
 
-        // 4. Multi-Function Display (MFD) Carousel Widget (Embeds Page 1: Live 2D Friction Circle)
         mfdCarouselView.setTelemetry(t, activeLatG, activeLongG, TelemetryHub.pollHz.value)
 
-        // 5. GT4 Classic Instrument Cluster View
-        val throttlePct = t.pedalPct ?: t.throttlePlatePct ?: 0f
-        gt4ClusterView.setTelemetry(
-            t.rpm,
-            t.speedKmh,
-            t.calculatedGear,
-            throttlePct,
-            t.dynamicBrakePct,
-            activeLatG,
-            t.oilTempC
-        )
-
-        // Session Peak-Hold Tracking
         val currentAbsLat = abs(activeLatG)
         val currentDecel = if (activeLongG < 0f) abs(activeLongG) else 0f
         if (currentAbsLat > sessionMaxLatG) sessionMaxLatG = currentAbsLat
         if (currentDecel > sessionMaxDecelG) sessionMaxDecelG = currentDecel
         if (t.rpm > sessionPeakRpm) sessionPeakRpm = t.rpm
+        if (t.horsepower > sessionPeakHp) sessionPeakHp = t.horsepower
         updatePeakBadgeText()
 
-        // 6. Center Vertical Bar Gauges (THR, BRK, CLT)
+        val throttlePct = t.pedalPct ?: t.throttlePlatePct ?: 0f
         val throttleInt = throttlePct.roundToInt().coerceIn(0, 100)
         val brakeInt = t.dynamicBrakePct.roundToInt().coerceIn(0, 100)
         val clutchInt = t.dynamicClutchPct.roundToInt().coerceIn(0, 100)
@@ -639,25 +479,12 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         tvClutchBarLabel.setTextColor(0xFF00B0FF.toInt())
     }
 
-    private fun renderInfo(hz: Float, pids: Set<Int>) {
-        val support = if (pids.isEmpty()) "PID discovery: not run / no answer" else
-            "Supported: RPM ${yn(pids, ObdParser.PID_RPM)}, speed ${yn(pids, ObdParser.PID_SPEED)}, pedal5A ${yn(pids, ObdParser.PID_PEDAL_5A)}, plate ${yn(pids, ObdParser.PID_THROTTLE)}, load ${yn(pids, ObdParser.PID_ENGINE_LOAD)}, MAF ${yn(pids, ObdParser.PID_MAF)}, ECT ${yn(pids, ObdParser.PID_COOLANT_TEMP)}, IAT ${yn(pids, ObdParser.PID_INTAKE_TEMP)} (${pids.size} PIDs total)"
-        tvInfo.text = String.format(Locale.US, "Update rate: %.1f Hz\n%s", hz, support)
-    }
-
-    private fun yn(pids: Set<Int>, pid: Int) = if (pid in pids) "yes" else "no"
-
-    private fun renderRaw(lines: List<String>) {
-        tvRaw.text = lines.joinToString("\n")
-        svRaw.post { svRaw.fullScroll(View.FOCUS_DOWN) }
-    }
-
     // ---------------------------------------------------------------- sharing
 
     private fun shareLatestLog() {
-        val dir = File(getExternalFilesDir(null) ?: filesDir, "logs")
+        val dir = CsvLogger.getLogDirectory(this)
         val file = TelemetryHub.logPath.value?.let { File(it) }?.takeIf { it.exists() }
-            ?: dir.listFiles()?.maxByOrNull { it.lastModified() }
+            ?: dir.listFiles()?.filter { it.name.endsWith(".csv") }?.maxByOrNull { it.lastModified() }
         if (file == null) { toast("No log files yet - start logging first"); return }
         val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
         val send = Intent(Intent.ACTION_SEND).apply {

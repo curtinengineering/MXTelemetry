@@ -1,5 +1,7 @@
 package com.curtinengineering.mxtelemetry
 
+import android.content.Context
+import android.os.Environment
 import java.io.BufferedWriter
 import java.io.File
 import java.io.FileWriter
@@ -11,6 +13,22 @@ import java.util.Locale
 class CsvLogger(private val dir: File) {
     private var writer: BufferedWriter? = null
     private var rowsSinceFlush = 0
+
+    companion object {
+        fun getLogDirectory(context: Context): File {
+            val docDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS)
+            val mxDir = File(docDir, "MXTelemetry/Logs")
+            if (!mxDir.exists()) {
+                mxDir.mkdirs()
+            }
+            if (mxDir.exists() && mxDir.canWrite()) {
+                return mxDir
+            }
+            val fallback = File(context.getExternalFilesDir(null) ?: context.filesDir, "Logs")
+            fallback.mkdirs()
+            return fallback
+        }
+    }
 
     @get:Synchronized
     var currentFile: File? = null
@@ -24,10 +42,10 @@ class CsvLogger(private val dir: File) {
     fun startLogging(): File {
         stopLogging()
         dir.mkdirs()
-        val name = "obd_" + SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date()) + ".csv"
+        val name = "MXTelemetry_" + SimpleDateFormat("yyyy-MM-dd_HH-mm-ss", Locale.US).format(Date()) + ".csv"
         val file = File(dir, name)
         val w = BufferedWriter(FileWriter(file))
-        w.write("timestamp_ms,rpm,speed_kmh,speed_mph,throttle_plate_pct,pedal_pct,pedal_d_pct,pedal_e_pct,engine_load_pct,maf_gs,coolant_temp_c,intake_temp_c,oil_temp_c,calculated_gear,clutch_pedal_pct,estimated_brake_pct,target_downshift_rpm,rev_match_delta_rpm,calibrated_lat_g,calibrated_long_g,peak_lat_g,peak_rpm,instant_mpg,fuel_rate_gph,suggested_gear,rev_match_status,source,raw,ratio_rpm_per_mph,display_gear,latched_gear,ghost_active\n")
+        w.write("timestamp_ms,rpm,speed_kmh,speed_mph,throttle_plate_pct,pedal_pct,pedal_d_pct,pedal_e_pct,engine_load_pct,maf_gs,coolant_temp_c,intake_temp_c,oil_temp_c,calculated_gear,clutch_pedal_pct,estimated_brake_pct,target_downshift_rpm,rev_match_delta_rpm,calibrated_lat_g,calibrated_long_g,peak_lat_g,peak_rpm,instant_mpg,fuel_rate_gph,horsepower,torque_lbft,trip_miles,drive_score,drive_sr_letter,drive_sr_points,latitude,longitude,gps_speed_mph,gps_heading,suggested_gear,rev_match_status,source,raw,ratio_rpm_per_mph,display_gear,latched_gear,ghost_active\n")
         writer = w
         currentFile = file
         rowsSinceFlush = 0
@@ -69,6 +87,16 @@ class CsvLogger(private val dir: File) {
                 "${"%.0f".format(Locale.US, peakRpm)}," +
                 "${t.instantMpg.let { "%.1f".format(Locale.US, it) }}," +
                 "${t.fuelRateGph.let { "%.2f".format(Locale.US, it) }}," +
+                "${"%.1f".format(Locale.US, t.horsepower)}," +
+                "${"%.1f".format(Locale.US, t.torqueLbFt)}," +
+                "${"%.2f".format(Locale.US, t.tripMiles)}," +
+                "${"%.0f".format(Locale.US, t.driveScore)}," +
+                "${t.driveRatingLetter}," +
+                "${"%.1f".format(Locale.US, t.driveScore)}," +
+                "${t.gpsLat?.let { "%.6f".format(Locale.US, it) } ?: ""}," +
+                "${t.gpsLong?.let { "%.6f".format(Locale.US, it) } ?: ""}," +
+                "${t.gpsSpeedMph?.let { "%.1f".format(Locale.US, it) } ?: ""}," +
+                "${t.gpsHeading?.let { "%.1f".format(Locale.US, it) } ?: ""}," +
                 "${t.suggestedGear ?: ""}," +
                 "\"$statusToLog\"," +
                 "${t.source},\"$safeRaw\"," +

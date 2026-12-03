@@ -8,20 +8,30 @@ import android.bluetooth.BluetoothSocket
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.pm.ServiceInfo
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
+import android.location.Location
+import android.location.LocationListener
+import android.location.LocationManager
 import android.os.Build
+import android.os.Bundle
 import android.os.SystemClock
 import android.util.Log
 import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
 import androidx.lifecycle.LifecycleService
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
@@ -78,13 +88,61 @@ class ObdBluetoothService : LifecycleService() {
     private var workerJob: Job? = null
     private var csvLogger: CsvLogger? = null
 
+    @Volatile private var connectedMacAddress: String? = null
     private var activeSocket: BluetoothSocket? = null
     private var inputStream: InputStream? = null
     private var outputStream: OutputStream? = null
 
+    private var sensorManager: SensorManager? = null
+    private var accelSensor: Sensor? = null
+    private var rawLatG = 0f
+    private var rawLongG = 0f
+
+    private var locationManager: LocationManager? = null
+    private var gpsLat: Double? = null
+    private var gpsLong: Double? = null
+    private var gpsSpeedMph: Float? = null
+    private var gpsHeading: Float? = null
+
+    private val locationListener = object : LocationListener {
+        override fun onLocationChanged(loc: Location) {
+            gpsLat = loc.latitude
+            gpsLong = loc.longitude
+            gpsSpeedMph = if (loc.hasSpeed()) loc.speed * 2.23694f else null
+            gpsHeading = if (loc.hasBearing()) loc.bearing else null
+        }
+
+        @Deprecated("Deprecated in API 29")
+        override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) {}
+    }
+
+    private val sensorListener = object : SensorEventListener {
+        override fun onSensorChanged(event: SensorEvent?) {
+            if (event == null) return
+            val rawX = event.values[0] / 9.80665f
+            val rawY = event.values[1] / 9.80665f
+
+            rawLatG += (rawX - rawLatG) * 0.15f
+            rawLongG += (rawY - rawLongG) * 0.15f
+
+            TelemetryHub.latestSensorLatG = rawLatG - TelemetryHub.latGOffset
+            TelemetryHub.latestSensorLongG = rawLongG - TelemetryHub.longGOffset
+        }
+
+        override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+    }
+
     override fun onCreate() {
         super.onCreate()
         createNotificationChannel()
+
+        sensorManager = getSystemService(SensorManager::class.java)
+        accelSensor = sensorManager?.getDefaultSensor(Sensor.TYPE_LINEAR_ACCELERATION)
+            ?: sensorManager?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+
+        accelSensor?.let {
+            sensorManager?.registerListener(sensorListener, it, SensorManager.SENSOR_DELAY_GAME)
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -128,15 +186,63 @@ class ObdBluetoothService : LifecycleService() {
             .build()
     }
 
+    private fun promoteToForeground(statusText: String) {
+        val notification = buildNotification(statusText)
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                ServiceCompat.startForeground(
+                    this,
+                    NOTIFICATION_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
+                )
+            } else {
+                startForeground(NOTIFICATION_ID, notification)
+            }
+        } catch (e: Exception) {
+            Log.e("OBD_RAW", "Foreground service promote exception: ${e.message}", e)
+        }
+    }
+
+    private fun initGpsTracking() {
+        try {
+            if (checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED) {
+                locationManager = getSystemService(LocationManager::class.java)
+                locationManager?.requestLocationUpdates(
+                    LocationManager.GPS_PROVIDER,
+                    1000L,
+                    1.0f,
+                    locationListener
+                )
+            }
+        } catch (e: Exception) {
+            Log.w("OBD_RAW", "Location tracking init non-fatal exception: ${e.message}")
+        }
+    }
+
+    private fun stopGpsTracking() {
+        try {
+            locationManager?.removeUpdates(locationListener)
+        } catch (_: Exception) {}
+        locationManager = null
+        gpsLat = null
+        gpsLong = null
+        gpsSpeedMph = null
+        gpsHeading = null
+    }
+
     private fun startDemo() {
         stopWorker("Switching to Demo mode")
         TelemetryHub.mode.value = Mode.DEMO
         TelemetryHub.status.value = "Demo Mode Active"
-        startForeground(NOTIFICATION_ID, buildNotification("Demo Mode Running"))
+        promoteToForeground("Demo Mode Running")
 
         ObdParser.resetTrackers()
         val demoGen = DemoGenerator()
-        workerJob = lifecycleScope.launch(Dispatchers.Default) {
+        val tracker = DriveScoreAndTripTracker(this)
+        tracker.resetTrip()
+
+        workerJob = lifecycleScope.launch(Dispatchers.Default + SupervisorJob()) {
             var lastMs = SystemClock.elapsedRealtime()
             var frames = 0
             var hzTimer = SystemClock.elapsedRealtime()
@@ -147,6 +253,7 @@ class ObdBluetoothService : LifecycleService() {
                 lastMs = now
 
                 val t = demoGen.step(if (dt <= 0.0 || dt > 0.2) 0.05 else dt)
+                tracker.update(t)
                 emit(t, "DEMO_SYNTHETIC")
 
                 frames++
@@ -163,12 +270,22 @@ class ObdBluetoothService : LifecycleService() {
 
     @SuppressLint("MissingPermission")
     private fun startBluetooth(mac: String) {
+        if (TelemetryHub.mode.value == Mode.BLUETOOTH && connectedMacAddress == mac) {
+            Log.d("OBD_RAW", "Service is already connected or connecting to $mac. Ignoring duplicate start intent.")
+            return
+        }
+
         stopWorker("Connecting to $mac")
+        connectedMacAddress = mac
         TelemetryHub.mode.value = Mode.BLUETOOTH
         TelemetryHub.status.value = "Connecting to $mac ..."
-        startForeground(NOTIFICATION_ID, buildNotification("Connecting to OBD Adapter"))
+        promoteToForeground("Connecting to OBD Adapter")
 
-        workerJob = lifecycleScope.launch(Dispatchers.IO) {
+        if (TelemetryHub.trackMode.value) {
+            initGpsTracking()
+        }
+
+        workerJob = lifecycleScope.launch(Dispatchers.IO + SupervisorJob()) {
             try {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                     if (checkSelfPermission(android.Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
@@ -193,44 +310,59 @@ class ObdBluetoothService : LifecycleService() {
                 }
 
                 val sppUuid = java.util.UUID.fromString("00001101-0000-1000-8000-00885F9B34FB")
-                Log.d("OBD_RAW", "Attempting socket connection to $mac...")
-
                 var socket: BluetoothSocket? = null
-                try {
-                    Log.d("OBD_RAW", "Trying createInsecureRfcommSocketToServiceRecord...")
-                    val s = device.createInsecureRfcommSocketToServiceRecord(sppUuid)
-                    s.connect()
-                    socket = s
-                    Log.d("OBD_RAW", "Connected via insecure RFCOMM!")
-                } catch (e1: Exception) {
-                    Log.w("OBD_RAW", "Insecure RFCOMM failed: ${e1.message}. Trying secure RFCOMM...")
+                var connected = false
+
+                for (attempt in 1..5) {
+                    if (!isActive) break
+                    Log.d("OBD_RAW", "Attempting connection ($attempt/5) to $mac...")
+                    TelemetryHub.status.value = "Connecting to $mac ($attempt/5)..."
+
                     try {
-                        Log.d("OBD_RAW", "Trying createRfcommSocketToServiceRecord...")
-                        val s = device.createRfcommSocketToServiceRecord(sppUuid)
+                        val s = device.createInsecureRfcommSocketToServiceRecord(sppUuid)
                         s.connect()
                         socket = s
-                        Log.d("OBD_RAW", "Connected via secure RFCOMM!")
-                    } catch (e2: Exception) {
-                        Log.w("OBD_RAW", "Secure RFCOMM failed: ${e2.message}. Trying reflection channel 1...")
+                        connected = true
+                        Log.d("OBD_RAW", "Connected via insecure RFCOMM!")
+                        break
+                    } catch (_: Exception) {
                         try {
-                            val method = device.javaClass.getMethod("createRfcommSocket", Int::class.javaPrimitiveType)
-                            val s = method.invoke(device, 1) as BluetoothSocket
+                            val s = device.createRfcommSocketToServiceRecord(sppUuid)
                             s.connect()
                             socket = s
-                            Log.d("OBD_RAW", "Connected via reflection channel 1!")
-                        } catch (e3: Exception) {
-                            Log.e("OBD_RAW", "ERROR: All socket connection methods failed", e3)
-                            throw e3
+                            connected = true
+                            Log.d("OBD_RAW", "Connected via secure RFCOMM!")
+                            break
+                        } catch (_: Exception) {
+                            try {
+                                val method = device.javaClass.getMethod("createRfcommSocket", Int::class.javaPrimitiveType)
+                                val s = method.invoke(device, 1) as BluetoothSocket
+                                s.connect()
+                                socket = s
+                                connected = true
+                                Log.d("OBD_RAW", "Connected via reflection channel 1!")
+                                break
+                            } catch (e3: Exception) {
+                                Log.w("OBD_RAW", "Connection attempt $attempt failed: ${e3.message}")
+                            }
                         }
+                    }
+
+                    if (!connected && attempt < 5) {
+                        delay(3000L)
                     }
                 }
 
-                val connectedSocket = socket ?: throw IllegalStateException("Socket is null after connection attempts")
-                activeSocket = connectedSocket
+                if (!connected || socket == null) {
+                    stopWorker("Failed to connect after 5 attempts")
+                    return@launch
+                }
+
+                activeSocket = socket
                 Log.d("OBD_RAW", "socket.connect() succeeded!")
 
-                inputStream = connectedSocket.inputStream
-                outputStream = connectedSocket.outputStream
+                inputStream = socket.inputStream
+                outputStream = socket.outputStream
 
                 TelemetryHub.status.value = "Connected. Initializing ELM327..."
                 runObdLoop()
@@ -392,12 +524,32 @@ class ObdBluetoothService : LifecycleService() {
         var pollCount = 0L
         var frames = 0
         var hzTimer = SystemClock.elapsedRealtime()
+        var lastTpmsPollMs = 0L
 
         ObdParser.resetTrackers()
+        val tracker = DriveScoreAndTripTracker(this@ObdBluetoothService)
+        tracker.resetTrip()
+
+        val perfTracker = PerformanceTimerTracker()
+
+        // Automatically start CSV logging to dedicated Documents/MXTelemetry/Logs folder
+        startLogging()
+
         TelemetryHub.status.value = "Live (~13-15Hz)"
 
         while (currentCoroutineContext().isActive) {
             val verbose = pollCount < 5 || pollCount % 50 == 0L
+            val now = SystemClock.elapsedRealtime()
+
+            // 0.2 Hz background TPMS polling (every 5 seconds)
+            if (now - lastTpmsPollMs >= 5000L) {
+                lastTpmsPollMs = now
+                try {
+                    val tpmsRaw = sendCommandRaw("222A052A062A072A081")
+                    val parsedTpms = ObdParser.parseTpmsResponse(tpmsRaw)
+                    TelemetryHub.tpmsData.value = parsedTpms
+                } catch (_: Exception) {}
+            }
 
             val raw = try {
                 val batch = scheduler.nextBatch()
@@ -424,11 +576,24 @@ class ObdBluetoothService : LifecycleService() {
             val parsed = ObdParser.parseResponse(raw)
             if (parsed.isNotEmpty()) {
                 cachedValues.putAll(parsed)
-                val t = ObdParser.processValues(
+                val rawSample = ObdParser.processValues(
                     cachedValues,
                     sensorLatG = TelemetryHub.latestSensorLatG,
                     sensorLongG = TelemetryHub.latestSensorLongG
                 )
+
+                val t = rawSample.copy(
+                    gpsLat = gpsLat,
+                    gpsLong = gpsLong,
+                    gpsSpeedMph = gpsSpeedMph,
+                    gpsHeading = gpsHeading
+                )
+
+                tracker.update(t)
+                if (TelemetryHub.trackMode.value) {
+                    perfTracker.update(t)
+                }
+
                 emit(t, raw)
                 if (verbose) TelemetryHub.log("TX -> RX: ${raw.replace("\r", " ").replace("\n", " ")}")
             } else {
@@ -438,7 +603,6 @@ class ObdBluetoothService : LifecycleService() {
             }
 
             frames++
-            val now = SystemClock.elapsedRealtime()
             if (now - hzTimer >= 1000) {
                 TelemetryHub.pollHz.value = frames * 1000f / (now - hzTimer)
                 frames = 0
@@ -459,7 +623,7 @@ class ObdBluetoothService : LifecycleService() {
 
     private fun startLogging() {
         if (csvLogger != null) return
-        val logsDir = File(getExternalFilesDir(null) ?: filesDir, "logs")
+        val logsDir = CsvLogger.getLogDirectory(this)
         val logger = CsvLogger(logsDir)
         val file = logger.startLogging()
         csvLogger = logger
@@ -476,6 +640,9 @@ class ObdBluetoothService : LifecycleService() {
     }
 
     private fun stopWorker(reason: String) {
+        connectedMacAddress = null
+        stopGpsTracking()
+
         workerJob?.cancel()
         workerJob = null
 
@@ -492,6 +659,8 @@ class ObdBluetoothService : LifecycleService() {
             outputStream = null
         }
 
+        stopLogging()
+
         TelemetryHub.mode.value = Mode.IDLE
         TelemetryHub.status.value = reason
         TelemetryHub.pollHz.value = 0f
@@ -501,6 +670,8 @@ class ObdBluetoothService : LifecycleService() {
 
     override fun onDestroy() {
         super.onDestroy()
+        stopGpsTracking()
+        sensorManager?.unregisterListener(sensorListener)
         stopLogging()
         stopWorker("Service Destroyed")
     }
