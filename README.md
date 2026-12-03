@@ -157,7 +157,7 @@ $$N_{\text{target}} = V_{\text{vehicle}} \times R_{\text{lower\_gear}}$$
 
 ## Installation & Sideloading Guide
 
-Download **`MXTelemetry-v1.0.0.apk`** (or **`MXTelemetry-v1.0.0-debug.apk`**) from the [suspicious link removed], or install via ADB. Because Android Auto restricts non-Play Store applications by default, enable one of the following install paths:
+Download **`MXTelemetry-v1.0.0.apk`** (or **`MXTelemetry-v1.0.0-debug.apk`**) from the releases, or install via ADB. Because Android Auto restricts non-Play Store applications by default, enable one of the following install paths:
 
 ### Method A: Android Auto Developer Mode (Recommended)
 
