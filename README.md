@@ -6,7 +6,7 @@
 [![Platform: Android Auto](https://img.shields.io/badge/Platform-Android%20Auto%20(Car%20App%20Library)-blue.svg)](#tech-stack--architecture)
 [![Language: Kotlin 100%](https://img.shields.io/badge/Language-Kotlin%20100%25-purple.svg)](#tech-stack--architecture)
 [![Vehicle: ND2 6MT](https://img.shields.io/badge/Vehicle-Mazda%20MX--5%20ND2%206MT-red.svg)](#driveline-calibration-table-nd2-6mt)
-[![Validated: 250k+ Frames](https://img.shields.io/badge/Validated-250k%2B%20Frames%20(6%2B%20Hrs)-brightgreen.svg)](#unit-testing--verification)
+[![Validated: 300k+ Frames](https://img.shields.io/badge/Validated-250k%2B%20Frames%20(6%2B%20Hrs)-brightgreen.svg)](#unit-testing--verification)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
 ---
