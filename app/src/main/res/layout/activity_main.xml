@@ -357,8 +357,8 @@
                     android:id="@+id/tvPeakBadges"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:fontFamily="sans-serif-black"
-                    android:text="MAX LAT: 0.00G  |  MAX DECEL: 0.00G  |  PEAK HP: 0  |  PEAK RPM: 0"
+                    android:fontFamily="monospace"
+                    android:text="RATING: B (75 PTS)  |  PEAK HP: 0  |  PEAK RPM: 0"
                     android:textColor="#FFB300"
                     android:textSize="11sp"
                     android:textStyle="bold" />

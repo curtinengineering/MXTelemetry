@@ -4,6 +4,8 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
+import android.content.ClipData
+import android.content.ContentUris
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
@@ -11,8 +13,11 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.MediaStore
+import android.util.Log
 import android.view.View
 import android.view.WindowManager
 import android.widget.ArrayAdapter
@@ -33,7 +38,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.google.android.material.card.MaterialCardView
-import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import java.io.File
 import java.util.Locale
@@ -389,14 +393,16 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     }
 
     private fun updatePeakBadgeText() {
+        val curTier = DriverRatingTier.fromPoints(TelemetryHub.currentDriveScore.value)
         tvPeakBadges.text = String.format(
             Locale.US,
-            "MAX LAT: %.2fG  |  MAX DECEL: %.2fG  |  PEAK HP: %.0f  |  PEAK RPM: %,.0f",
-            sessionMaxLatG,
-            sessionMaxDecelG,
+            "RATING: %s (%.0f PTS)  |  PEAK HP: %.0f  |  PEAK RPM: %,.0f",
+            curTier.letter,
+            TelemetryHub.currentDriveScore.value,
             sessionPeakHp,
             sessionPeakRpm
         )
+        tvPeakBadges.setTextColor(curTier.colorInt)
     }
 
     private fun updatePostDriveSummary() {
@@ -453,10 +459,12 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
 
         mfdCarouselView.setTelemetry(t, activeLatG, activeLongG, TelemetryHub.pollHz.value)
 
-        val currentAbsLat = abs(activeLatG)
-        val currentDecel = if (activeLongG < 0f) abs(activeLongG) else 0f
-        if (currentAbsLat > sessionMaxLatG) sessionMaxLatG = currentAbsLat
-        if (currentDecel > sessionMaxDecelG) sessionMaxDecelG = currentDecel
+        if (speedMph > 0.5f) {
+            val currentAbsLat = abs(activeLatG)
+            val currentDecel = if (activeLongG < 0f) abs(activeLongG) else 0f
+            if (currentAbsLat > sessionMaxLatG) sessionMaxLatG = currentAbsLat
+            if (currentDecel > sessionMaxDecelG) sessionMaxDecelG = currentDecel
+        }
         if (t.rpm > sessionPeakRpm) sessionPeakRpm = t.rpm
         if (t.horsepower > sessionPeakHp) sessionPeakHp = t.horsepower
         updatePeakBadgeText()
@@ -482,17 +490,64 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     // ---------------------------------------------------------------- sharing
 
     private fun shareLatestLog() {
-        val dir = CsvLogger.getLogDirectory(this)
-        val file = TelemetryHub.logPath.value?.let { File(it) }?.takeIf { it.exists() }
-            ?: dir.listFiles()?.filter { it.name.endsWith(".csv") }?.maxByOrNull { it.lastModified() }
-        if (file == null) { toast("No log files yet - start logging first"); return }
-        val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
-        val send = Intent(Intent.ACTION_SEND).apply {
-            type = "text/csv"
-            putExtra(Intent.EXTRA_STREAM, uri)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        try {
+            val dir = CsvLogger.getLogDirectory(this)
+            val file = TelemetryHub.logPath.value?.let { File(it) }?.takeIf { it.exists() && it.length() > 0 }
+                ?: dir.listFiles()?.filter { it.name.endsWith(".csv") && it.length() > 0 }?.maxByOrNull { it.lastModified() }
+
+            if (file == null) {
+                toast("No recorded CSV log files found yet.")
+                return
+            }
+
+            var shareUri: Uri? = null
+
+            // 1. Attempt MediaStore resolution for public Documents/MXTelemetry/Logs/
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                try {
+                    val projection = arrayOf(MediaStore.Files.FileColumns._ID, MediaStore.Files.FileColumns.DISPLAY_NAME)
+                    val selection = "${MediaStore.Files.FileColumns.DISPLAY_NAME} = ? AND ${MediaStore.Files.FileColumns.SIZE} > 0"
+                    val selectionArgs = arrayOf(file.name)
+                    val collection = MediaStore.Files.getContentUri("external")
+
+                    contentResolver.query(collection, projection, selection, selectionArgs, "${MediaStore.Files.FileColumns._ID} DESC")?.use { cursor ->
+                        if (cursor.moveToFirst()) {
+                            val idColumn = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns._ID)
+                            val id = cursor.getLong(idColumn)
+                            shareUri = ContentUris.withAppendedId(MediaStore.Files.getContentUri("external"), id)
+                        }
+                    }
+                } catch (e: Exception) {
+                    Log.w("OBD_RAW", "MediaStore query non-fatal exception: ${e.message}")
+                }
+            }
+
+            // 2. Fall back to FileProvider URI
+            if (shareUri == null) {
+                shareUri = FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
+            }
+
+            val uri = shareUri ?: run {
+                toast("Unable to resolve share URI for ${file.name}")
+                return
+            }
+
+            val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                type = "text/csv"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                clipData = ClipData.newRawUri("MXTelemetry Log", uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+
+            val chooserIntent = Intent.createChooser(sendIntent, "Share ${file.name}").apply {
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+
+            startActivity(chooserIntent)
+        } catch (e: Exception) {
+            Log.e("OBD_RAW", "Error sharing CSV log file: ${e.message}", e)
+            toast("Error sharing CSV log: ${e.localizedMessage}")
         }
-        startActivity(Intent.createChooser(send, "Share ${file.name}"))
     }
 
     private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_LONG).show()

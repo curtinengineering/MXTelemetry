@@ -93,6 +93,9 @@ class ObdBluetoothService : LifecycleService() {
     private var inputStream: InputStream? = null
     private var outputStream: OutputStream? = null
 
+    private var sessionPeakLatG = 0f
+    private var sessionPeakRpm = 0f
+
     private var sensorManager: SensorManager? = null
     private var accelSensor: Sensor? = null
     private var rawLatG = 0f
@@ -242,6 +245,18 @@ class ObdBluetoothService : LifecycleService() {
         val tracker = DriveScoreAndTripTracker(this)
         tracker.resetTrip()
 
+        // Populate realistic synthetic TPMS data for Demo Mode
+        TelemetryHub.tpmsData.value = TpmsData(
+            flPsi = 29.0f,
+            frPsi = 29.2f,
+            rlPsi = 28.8f,
+            rrPsi = 29.1f,
+            flTempC = 32.0f,
+            frTempC = 33.0f,
+            rlTempC = 31.0f,
+            rrTempC = 32.0f
+        )
+
         workerJob = lifecycleScope.launch(Dispatchers.Default + SupervisorJob()) {
             var lastMs = SystemClock.elapsedRealtime()
             var frames = 0
@@ -379,38 +394,40 @@ class ObdBluetoothService : LifecycleService() {
      * Accumulates characters until the ELM prompt '>' is received.
      * Throws IOException only when the socket connection is broken (EOF or stream error).
      */
-    private suspend fun sendCommandRaw(command: String): String = withContext(Dispatchers.IO) {
-        val out = outputStream ?: throw IOException("Output stream is null")
-        val inStream = inputStream ?: throw IOException("Input stream is null")
+    private suspend fun sendCommandRaw(command: String): String {
+        return withContext(Dispatchers.IO) {
+            val out = outputStream ?: throw IOException("Output stream is null")
+            val inStream = inputStream ?: throw IOException("Input stream is null")
 
-        val formatted = command.trim() + "\r"
-        Log.d("OBD_RAW", "TX >> $command")
-        out.write(formatted.toByteArray(StandardCharsets.US_ASCII))
-        out.flush()
+            val formatted = command.trim() + "\r"
+            Log.d("OBD_RAW", "TX >> $command")
+            out.write(formatted.toByteArray(StandardCharsets.US_ASCII))
+            out.flush()
 
-        val buffer = StringBuilder()
-        var b: Int
-        while (true) {
-            b = inStream.read()
-            if (b == -1) throw IOException("Socket EOF (-1) reached")
-            val c = b.toChar()
-            if (DEBUG_VERBOSE_BYTES) {
-                Log.d("OBD_RAW", "RX << '$c' (${c.code})")
+            val buffer = StringBuilder()
+            var b: Int
+            while (true) {
+                b = inStream.read()
+                if (b == -1) throw IOException("Socket EOF (-1) reached")
+                val c = b.toChar()
+                if (DEBUG_VERBOSE_BYTES) {
+                    Log.d("OBD_RAW", "RX << '$c' (${c.code})")
+                }
+                if (c == '>') {
+                    break // Prompt received, adapter is ready for next command
+                }
+                buffer.append(c)
             }
-            if (c == '>') {
-                break // Prompt received, adapter is ready for next command
-            }
-            buffer.append(c)
+
+            val cleaned = buffer.toString()
+                .replace("\r", "")
+                .replace("\n", "")
+                .replace(" ", "")
+                .trim()
+
+            Log.d("OBD_RAW", "TX >> $command -> RX << '$cleaned'")
+            cleaned
         }
-
-        val cleaned = buffer.toString()
-            .replace("\r", "")
-            .replace("\n", "")
-            .replace(" ", "")
-            .trim()
-
-        Log.d("OBD_RAW", "TX >> $command -> RX << '$cleaned'")
-        return@withContext cleaned
     }
 
     /**
@@ -473,13 +490,13 @@ class ObdBluetoothService : LifecycleService() {
         return true
     }
 
-    private suspend fun runObdLoop() = withContext(Dispatchers.IO) {
+    private suspend fun runObdLoop() {
         val adapterReady = try {
             initializeAdapter()
         } catch (e: IOException) {
             Log.e("OBD_RAW", "Bluetooth link broken during initialization", e)
             stopWorker("Bluetooth link severed: ${e.localizedMessage}")
-            return@withContext
+            return
         }
 
         if (!adapterReady) {
@@ -509,7 +526,7 @@ class ObdBluetoothService : LifecycleService() {
         } catch (e: IOException) {
             Log.e("OBD_RAW", "Bluetooth link broken during PID discovery", e)
             stopWorker("Bluetooth link severed: ${e.localizedMessage}")
-            return@withContext
+            return
         } catch (e: Exception) {
             Log.w("OBD_RAW", "PID discovery non-fatal exception: ${e.message}")
         }
@@ -532,92 +549,138 @@ class ObdBluetoothService : LifecycleService() {
 
         val perfTracker = PerformanceTimerTracker()
 
-        // Automatically start CSV logging to dedicated Documents/MXTelemetry/Logs folder
+        // Automatically start CSV logging upon Bluetooth OBD-II connection
         startLogging()
 
         TelemetryHub.status.value = "Live (~13-15Hz)"
 
-        while (currentCoroutineContext().isActive) {
-            val verbose = pollCount < 5 || pollCount % 50 == 0L
-            val now = SystemClock.elapsedRealtime()
+        try {
+            while (currentCoroutineContext().isActive) {
+                val verbose = pollCount < 5 || pollCount % 50 == 0L
+                val now = SystemClock.elapsedRealtime()
 
-            // 0.2 Hz background TPMS polling (every 5 seconds)
-            if (now - lastTpmsPollMs >= 5000L) {
-                lastTpmsPollMs = now
-                try {
-                    val tpmsRaw = sendCommandRaw("222A052A062A072A081")
-                    val parsedTpms = ObdParser.parseTpmsResponse(tpmsRaw)
-                    TelemetryHub.tpmsData.value = parsedTpms
-                } catch (_: Exception) {}
-            }
+                // 0.2 Hz background TPMS polling (every 5 seconds)
+                if (now - lastTpmsPollMs >= 5000L) {
+                    lastTpmsPollMs = now
+                    var tpmsRaw = ""
+                    try {
+                        // 1. Try STN1170/vLinker MS-CAN protocol switch: STP 53 = MS-CAN (125 kbps)
+                        try {
+                            sendCommandRaw("STP 53")
+                            sendCommandRaw("ATSH 720")
+                            tpmsRaw = sendCommandRaw("222A052A062A072A081")
+                        } catch (_: Exception) {
+                            // 2. Fall back to ATSH 720 or ATSH 726 on HS-CAN
+                            try {
+                                sendCommandRaw("ATSH 720")
+                                tpmsRaw = sendCommandRaw("222A052A062A072A081")
+                                if (tpmsRaw.contains("NODATA") || tpmsRaw.contains("ERROR") || tpmsRaw.isEmpty()) {
+                                    sendCommandRaw("ATSH 726")
+                                    tpmsRaw = sendCommandRaw("22C901C902C903C9041")
+                                }
+                            } catch (_: Exception) {}
+                        }
+                    } catch (e: Exception) {
+                        Log.w("OBD_RAW", "TPMS polling non-fatal exception: ${e.message}")
+                    } finally {
+                        // Unconditionally restore STN/ELM to HS-CAN (STP 33 / ATSP 6) and broadcast header (ATSH 7DF)
+                        try { sendCommandRaw("STP 33") } catch (_: Exception) {}
+                        try { sendCommandRaw("ATSP 6") } catch (_: Exception) {}
+                        try { sendCommandRaw("ATSH 7DF") } catch (_: Exception) {}
+                    }
 
-            val raw = try {
-                val batch = scheduler.nextBatch()
-                val cmdString = "01" + batch.joinToString("") { "%02X".format(it) } +
-                        if (USE_RESPONSE_COUNT_DIGIT) "1" else ""
-                sendCommandRaw(cmdString)
-            } catch (e: IOException) {
-                Log.e("OBD_RAW", "Bluetooth socket IO exception during polling: ${e.localizedMessage}", e)
-                stopWorker("Bluetooth link severed: ${e.localizedMessage}")
-                break
-            } catch (e: Exception) {
-                Log.w("OBD_RAW", "Non-fatal polling exception: ${e.localizedMessage}")
-                delay(50)
-                continue
-            }
-
-            if (raw.contains("NODATA") || raw.contains("SEARCHING") || raw.contains("UNABLE") || raw.contains("ERROR") || raw.isEmpty()) {
-                if (verbose) Log.d("OBD_RAW", "No data response from vehicle: '$raw'")
-                TelemetryHub.status.value = "No valid data (ignition on?)"
-                delay(50)
-                continue
-            }
-
-            val parsed = ObdParser.parseResponse(raw)
-            if (parsed.isNotEmpty()) {
-                cachedValues.putAll(parsed)
-                val rawSample = ObdParser.processValues(
-                    cachedValues,
-                    sensorLatG = TelemetryHub.latestSensorLatG,
-                    sensorLongG = TelemetryHub.latestSensorLongG
-                )
-
-                val t = rawSample.copy(
-                    gpsLat = gpsLat,
-                    gpsLong = gpsLong,
-                    gpsSpeedMph = gpsSpeedMph,
-                    gpsHeading = gpsHeading
-                )
-
-                tracker.update(t)
-                if (TelemetryHub.trackMode.value) {
-                    perfTracker.update(t)
+                    if (tpmsRaw.isNotEmpty() && !tpmsRaw.contains("NODATA") && !tpmsRaw.contains("ERROR")) {
+                        Log.d("OBD_RAW", "TPMS raw response: '$tpmsRaw'")
+                        val parsedTpms = ObdParser.parseTpmsResponse(tpmsRaw)
+                        TelemetryHub.tpmsData.value = parsedTpms
+                    }
                 }
 
-                emit(t, raw)
-                if (verbose) TelemetryHub.log("TX -> RX: ${raw.replace("\r", " ").replace("\n", " ")}")
-            } else {
-                if (verbose) Log.d("OBD_RAW", "Unparsed CAN response: '$raw'")
-                TelemetryHub.status.value = "Reading data..."
-                delay(50)
-            }
+                val raw = try {
+                    val batch = scheduler.nextBatch()
+                    val cmdString = "01" + batch.joinToString("") { "%02X".format(it) } +
+                            if (USE_RESPONSE_COUNT_DIGIT) "1" else ""
+                    sendCommandRaw(cmdString)
+                } catch (e: IOException) {
+                    Log.e("OBD_RAW", "Bluetooth socket IO exception during polling: ${e.localizedMessage}", e)
+                    stopWorker("Bluetooth link severed: ${e.localizedMessage}")
+                    break
+                } catch (e: Exception) {
+                    Log.w("OBD_RAW", "Non-fatal polling exception: ${e.localizedMessage}")
+                    delay(50)
+                    continue
+                }
 
-            frames++
-            if (now - hzTimer >= 1000) {
-                TelemetryHub.pollHz.value = frames * 1000f / (now - hzTimer)
-                frames = 0
-                hzTimer = now
-            }
+                if (raw.contains("NODATA") || raw.contains("SEARCHING") || raw.contains("UNABLE") || raw.contains("ERROR") || raw.isEmpty()) {
+                    if (verbose) Log.d("OBD_RAW", "No data response from vehicle: '$raw'")
+                    TelemetryHub.status.value = "No valid data (ignition on?)"
+                    delay(50)
+                    continue
+                }
 
-            pollCount++
-            delay(10)
+                val parsed = ObdParser.parseResponse(raw)
+                if (parsed.isNotEmpty()) {
+                    cachedValues.putAll(parsed)
+                    val rawSample = ObdParser.processValues(
+                        cachedValues,
+                        sensorLatG = TelemetryHub.latestSensorLatG,
+                        sensorLongG = TelemetryHub.latestSensorLongG
+                    )
+
+                    val t = rawSample.copy(
+                        gpsLat = gpsLat,
+                        gpsLong = gpsLong,
+                        gpsSpeedMph = gpsSpeedMph,
+                        gpsHeading = gpsHeading
+                    )
+
+                    tracker.update(t)
+                    if (TelemetryHub.trackMode.value) {
+                        perfTracker.update(t)
+                    }
+
+                    if (t.speedMph > 0.5f && kotlin.math.abs(t.lateralG) > sessionPeakLatG) {
+                        sessionPeakLatG = kotlin.math.abs(t.lateralG)
+                        TelemetryHub.sessionPeakLatG.value = sessionPeakLatG
+                    }
+                    if (t.rpm > sessionPeakRpm) {
+                        sessionPeakRpm = t.rpm
+                        TelemetryHub.sessionPeakRpm.value = sessionPeakRpm
+                    }
+
+                    emit(t, raw)
+                    if (verbose) TelemetryHub.log("TX -> RX: ${raw.replace("\r", " ").replace("\n", " ")}")
+                } else {
+                    if (verbose) Log.d("OBD_RAW", "Unparsed CAN response: '$raw'")
+                    TelemetryHub.status.value = "Reading data..."
+                    delay(50)
+                }
+
+                frames++
+                if (now - hzTimer >= 1000) {
+                    TelemetryHub.pollHz.value = frames * 1000f / (now - hzTimer)
+                    frames = 0
+                    hzTimer = now
+                }
+
+                pollCount++
+                delay(10)
+            }
+        } finally {
+            // Unconditionally finalize and flush CSV log on loop termination or disconnect
+            stopLogging()
         }
     }
 
     private fun emit(t: TelemetryData, raw: String) {
         TelemetryHub.telemetry.value = t
-        if (TelemetryHub.logging.value) {
-            csvLogger?.log(t, raw)
+        if (TelemetryHub.logging.value && TelemetryHub.mode.value == Mode.BLUETOOTH) {
+            csvLogger?.log(
+                t = t,
+                raw = raw,
+                peakLatG = TelemetryHub.sessionPeakLatG.value,
+                peakRpm = TelemetryHub.sessionPeakRpm.value
+            )
         }
     }
 

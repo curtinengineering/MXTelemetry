@@ -239,10 +239,10 @@ object ObdParser {
             val val16 = (bytes[i + 2] shl 8) or bytes[i + 3]
             val val8 = bytes[i + 3]
             when (pid) {
-                0x2A05 -> flPsi = val16 * 0.0145f
-                0x2A06 -> frPsi = val16 * 0.0145f
-                0x2A07 -> rlPsi = val16 * 0.0145f
-                0x2A08 -> rrPsi = val16 * 0.0145f
+                0x2A05, 0xC901 -> flPsi = val16 * 0.0145f
+                0x2A06, 0xC902 -> frPsi = val16 * 0.0145f
+                0x2A07, 0xC903 -> rlPsi = val16 * 0.0145f
+                0x2A08, 0xC904 -> rrPsi = val16 * 0.0145f
                 0x2A0A -> flTemp = (val8 - 40).toFloat()
                 0x2A0B -> frTemp = (val8 - 40).toFloat()
                 0x2A0C -> rlTemp = (val8 - 40).toFloat()
@@ -306,9 +306,9 @@ object ObdParser {
     fun processValues(
         values: Map<Int, List<Int>>,
         sensorLatG: Float = 0f,
-        sensorLongG: Float = 0f
+        sensorLongG: Float = 0f,
+        nowMs: Long = try { SystemClock.elapsedRealtime() } catch (_: Exception) { System.currentTimeMillis() }
     ): TelemetryData {
-        val nowMs = SystemClock.elapsedRealtime()
 
         val rpm = values[PID_RPM]?.let { if (it.size >= 2) (it[0] * 256 + it[1]) / 4f else null } ?: 0f
         val speedKmh = values[PID_SPEED]?.getOrNull(0)?.toFloat() ?: 0f
@@ -335,6 +335,15 @@ object ObdParser {
         lastSpeedKmh = speedKmh
         lastTimestampMs = nowMs
 
+        // Gate G-forces when stationary (speedMph <= 0.5f) to eliminate false handling spikes while parked
+        val (activeLatG, activeLongG) = if (speedMph <= 0.5f) {
+            if (abs(sensorLatG) > 0.01f) TelemetryHub.latGOffset += sensorLatG * 0.05f
+            if (abs(sensorLongG) > 0.01f) TelemetryHub.longGOffset += sensorLongG * 0.05f
+            0f to 0f
+        } else {
+            sensorLatG to calcLongG
+        }
+
         val maf = values[PID_MAF]?.let { if (it.size >= 2) (it[0] * 256 + it[1]) / 100f else null }
         val powerMetrics = calculatePowerMetrics(rpm, maf, pedalPctVal)
 
@@ -347,9 +356,9 @@ object ObdParser {
         val fuelGph = if (maf != null) (maf / 3.027f).coerceIn(0.1f, 50f) else 0f
 
         // Raw brake target determination
-        val rawTargetBrake = if (calcLongG < -0.15f && pedalPctVal <= 1.0f) {
+        val rawTargetBrake = if (speedMph > 0.5f && activeLongG < -0.15f && pedalPctVal <= 1.0f) {
             hadPriorBraking = true
-            (abs(calcLongG) * 100f).coerceIn(0f, 100f)
+            (abs(activeLongG) * 100f).coerceIn(0f, 100f)
         } else if (speedMph <= 1.0f && hadPriorBraking && pedalPctVal <= 1.0f) {
             25f // Brake hold at red light
         } else {
@@ -376,8 +385,8 @@ object ObdParser {
             intakeTempC = values[PID_INTAKE_TEMP]?.getOrNull(0)?.let { (it - 40).toFloat() },
             oilTempC = null,
             estimatedBrakePct = estimatedBrake,
-            lateralG = sensorLatG,
-            longitudinalG = calcLongG,
+            lateralG = activeLatG,
+            longitudinalG = activeLongG,
             instantMpg = instantMpg,
             fuelRateGph = fuelGph,
             horsepower = powerMetrics.horsepower,
@@ -539,15 +548,16 @@ class PerformanceTimerTracker {
 }
 
 class DriveScoreAndTripTracker(context: Context) {
-    private val prefs = context.getSharedPreferences("mxtelemetry_stats", Context.MODE_PRIVATE)
+    private val repo = UserPreferencesRepository(context)
+    private var initialProfile = repo.loadProfile()
 
     var currentTripMiles: Float = 0f
         private set
-    var lifetimeMiles: Float = prefs.getFloat("lifetime_miles", 0f)
+    var lifetimeMiles: Float = initialProfile.lifetimeMiles
         private set
-    var currentDriveScore: Float = 75.0f
+    var currentDriveScore: Float = initialProfile.driverRatingScore
         private set
-    var overallScore: Float = prefs.getFloat("overall_score", 75.0f)
+    var overallScore: Float = initialProfile.overallScore
         private set
 
     private var lastTimestampMs = 0L
@@ -571,7 +581,7 @@ class DriveScoreAndTripTracker(context: Context) {
 
     fun resetLifetimeOdo() {
         lifetimeMiles = 0f
-        prefs.edit().putFloat("lifetime_miles", 0f).apply()
+        repo.saveProfile(UserProfile(lifetimeMiles = 0f, driverRatingScore = currentDriveScore, overallScore = overallScore))
         TelemetryHub.lifetimeMiles.value = 0f
     }
 
@@ -647,10 +657,13 @@ class DriveScoreAndTripTracker(context: Context) {
         TelemetryHub.overallRatingTier.value = DriverRatingTier.fromPoints(overallScore)
 
         if (currentTripMiles > 0f) {
-            prefs.edit()
-                .putFloat("lifetime_miles", lifetimeMiles)
-                .putFloat("overall_score", overallScore)
-                .apply()
+            repo.saveProfile(
+                UserProfile(
+                    driverRatingScore = currentDriveScore,
+                    overallScore = overallScore,
+                    lifetimeMiles = lifetimeMiles
+                )
+            )
         }
     }
 }

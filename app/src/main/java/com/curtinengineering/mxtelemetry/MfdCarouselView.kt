@@ -89,18 +89,6 @@ class MfdCarouselView @JvmOverloads constructor(
         style = Paint.Style.FILL
     }
 
-    private val barBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#161B22")
-        style = Paint.Style.FILL
-    }
-
-    private val barFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.FILL
-    }
-
-    private val trackRect = RectF()
-    private val fillRect = RectF()
-
     // G-Meter Drawing Paints
     private val gridPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.parseColor("#8B949E")
@@ -235,7 +223,7 @@ class MfdCarouselView @JvmOverloads constructor(
         val t = telemetryData
 
         when (pageIndex) {
-            0 -> { // PAGE 0: LIVE 2D FRICTION CIRCLE G-METER
+            0 -> { // PAGE 0: LIVE 2D FRICTION CIRCLE G-METER & MAX Gs
                 val cx = w / 2f
                 val cy = (padding + 36f + h - 24f) / 2f
                 val maxRadius = min(w, h - 72f) / 2f - 12f
@@ -267,9 +255,9 @@ class MfdCarouselView @JvmOverloads constructor(
                     canvas.drawCircle(dotX, dotY, 7f, liveDotPaint)
 
                     // G-Value Readouts at Bottom
-                    gValueTextPaint.textSize = 18f
+                    gValueTextPaint.textSize = 16f
                     gValueTextPaint.textAlign = Paint.Align.CENTER
-                    val gStr = String.format(Locale.US, "LAT: %+.2fG   ACC: %+.2fG", lateralG, longitudinalG)
+                    val gStr = String.format(Locale.US, "LAT: %+.2fG | MAX: %.2fG", lateralG, TelemetryHub.sessionPeakLatG.value)
                     canvas.drawText(gStr, w / 2f, h - padding - 10f, gValueTextPaint)
                 }
             }

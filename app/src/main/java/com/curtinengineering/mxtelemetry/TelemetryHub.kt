@@ -64,6 +64,9 @@ object TelemetryHub {
     val currentRatingTier = MutableStateFlow(DriverRatingTier.B)
     val overallRatingTier = MutableStateFlow(DriverRatingTier.B)
 
+    val sessionPeakLatG = MutableStateFlow(0f)
+    val sessionPeakRpm = MutableStateFlow(0f)
+
     @Volatile var latestSensorLatG: Float = 0f
     @Volatile var latestSensorLongG: Float = 0f
     @Volatile var latGOffset: Float = 0f

@@ -147,14 +147,14 @@ class S2000TachView @JvmOverloads constructor(
             canvas.drawRect(segLeft, segTop, segRight, segBottom, segPaint)
         }
 
-        // --- 2. DOWNSHIFT REV-MATCH GHOST MARKER ---
-        val ghostRpm = targetDownshiftRpm
-        if (ghostRpm != null && ghostRpm in 100f..8000f) {
-            val ghostRatio = (ghostRpm / 8000f).coerceIn(0f, 1f)
-            val ghostX = innerLeft + ghostRatio * tachWidth
-            val segTop = topY + 4f
-            val segBottom = segTop + segHeight
+        // --- 2. DOWNSHIFT REV-MATCH GHOST MARKER (ALWAYS VISIBLE) ---
+        val ghostRpm = targetDownshiftRpm ?: 3000f
+        val ghostRatio = (ghostRpm / 8000f).coerceIn(0f, 1f)
+        val ghostX = innerLeft + ghostRatio * tachWidth
+        val segTop = topY + 4f
+        val segBottom = segTop + segHeight
 
+        if (targetDownshiftRpm != null) {
             when {
                 isOverRevRisk -> {
                     if (animFlashState) {
@@ -167,10 +167,14 @@ class S2000TachView @JvmOverloads constructor(
                     canvas.drawRect(ghostX - 5f, segTop - 5f, ghostX + 5f, segBottom + 5f, ghostPaint)
                 }
                 else -> {
-                    ghostPaint.color = Color.parseColor("#FFEA00")
+                    ghostPaint.color = Color.parseColor("#FFAB00") // Sport Orange
                     canvas.drawRect(ghostX - 3f, segTop - 3f, ghostX + 3f, segBottom + 3f, ghostPaint)
                 }
             }
+        } else {
+            // Subtle dim ghost marker when inactive/cruising
+            ghostPaint.color = Color.parseColor("#3378909C")
+            canvas.drawRect(ghostX - 2f, segTop, ghostX + 2f, segBottom, ghostPaint)
         }
 
         // --- 3. S2000 TACHOMETER SCALE TICK DIGITS (0..8) & x1000r/min BADGE ---

@@ -62,8 +62,6 @@ object CarClusterRenderer {
     private val fillRect = RectF()
     private val card3Rect = RectF()
     private val peakRect = RectF()
-    private val dynoBarTrackRect = RectF()
-    private val dynoBarFillRect = RectF()
 
     // Pre-allocated Paints & Paths
     private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -306,15 +304,15 @@ object CarClusterRenderer {
         barRight: Float,
         barTop: Float,
         barBottom: Float,
-        isDecoupled: Boolean
+        isDecoupledOrNeutral: Boolean
     ) {
         val x = barLeft + (barRight - barLeft) * (t.targetRpm / VehicleConstants.TACH_MAX_RPM)
         val matched = abs(rpm - t.targetRpm) <= VehicleConstants.REV_MATCH_TOLERANCE_RPM
 
         val colorInt = when {
-            isDecoupled && matched -> 0xFF00E676.toInt() // Green match
-            isDecoupled -> 0xFFFFB300.toInt()             // High contrast Sport Amber
-            else -> 0x6678909C.toInt()                    // Dimmed muted gray
+            isDecoupledOrNeutral && matched -> 0xFF00E676.toInt() // Neon Green match
+            isDecoupledOrNeutral -> 0xFFFFB300.toInt()             // High contrast Sport Amber
+            else -> 0x3378909C.toInt()                            // Dimmed subtle gray when inactive/cruising
         }
 
         ghostStroke.color = colorInt
@@ -360,12 +358,20 @@ object CarClusterRenderer {
             source = "demo"
         )
 
-        // Peak Hold Tracking
-        val currentAbsLat = abs(t.lateralG)
-        val currentDecel = if (t.longitudinalG < 0f) abs(t.longitudinalG) else 0f
-        if (currentAbsLat > maxSessionLatG) maxSessionLatG = currentAbsLat
-        if (currentDecel > maxSessionDecelG) maxSessionDecelG = currentDecel
-        if (t.rpm > sessionPeakRpm) sessionPeakRpm = t.rpm
+        // Peak Hold Tracking (Only updated when moving > 0.5 MPH to eliminate false handling spikes while parked)
+        if (t.speedMph > 0.5f) {
+            val currentAbsLat = abs(t.lateralG)
+            val currentDecel = if (t.longitudinalG < 0f) abs(t.longitudinalG) else 0f
+            if (currentAbsLat > maxSessionLatG) {
+                maxSessionLatG = currentAbsLat
+                TelemetryHub.sessionPeakLatG.value = maxSessionLatG
+            }
+            if (currentDecel > maxSessionDecelG) maxSessionDecelG = currentDecel
+        }
+        if (t.rpm > sessionPeakRpm) {
+            sessionPeakRpm = t.rpm
+            TelemetryHub.sessionPeakRpm.value = sessionPeakRpm
+        }
         if (t.horsepower > sessionPeakHp) sessionPeakHp = t.horsepower
         if (t.torqueLbFt > sessionPeakTorque) sessionPeakTorque = t.torqueLbFt
 
@@ -416,21 +422,19 @@ object CarClusterRenderer {
             canvas.drawRect(segL, tachTop, segR, tachTop + segHeight, segPaint)
         }
 
-        // Rev-Match Ghost Indicator
-        val ghostTargetRpm = t.targetDownshiftRpm
-        val ghostTargetGear = t.revMatchTargetGear ?: (t.calculatedGear.toIntOrNull()?.let { if (it > 1) it - 1 else null })
-        if (ghostTargetRpm != null && ghostTargetGear != null && ghostTargetRpm <= VehicleConstants.DOWNSHIFT_MAX_RPM) {
-            drawRevMatchGhost(
-                canvas,
-                RevMatchTarget(ghostTargetGear, ghostTargetRpm),
-                t.rpm,
-                tachLeft,
-                tachRight,
-                tachTop,
-                tachTop + segHeight,
-                t.isDecoupled
-            )
-        }
+        // Rev-Match Ghost Indicator (ALWAYS VISIBLE - Dim by default, Bright in neutral / shifting)
+        val ghostTargetRpm = t.targetDownshiftRpm ?: 3000f
+        val ghostTargetGear = t.revMatchTargetGear ?: (t.calculatedGear.toIntOrNull()?.let { if (it > 1) it - 1 else 3 } ?: 3)
+        drawRevMatchGhost(
+            canvas,
+            RevMatchTarget(ghostTargetGear, ghostTargetRpm),
+            t.rpm,
+            tachLeft,
+            tachRight,
+            tachTop,
+            tachTop + segHeight,
+            t.isDecoupled || t.calculatedGear == "N"
+        )
 
         // Tachometer Scale Tick Numbers
         tickTextPaint.textSize = h * 0.050f
@@ -579,7 +583,7 @@ object CarClusterRenderer {
         val totalMfdPages = if (isTrack) 5 else 4
 
         when (mfdPageIndex) {
-            0 -> { // PAGE 0: LIVE 2D G-FORCE CIRCLE
+            0 -> { // PAGE 0: LIVE 2D G-FORCE CIRCLE & MAX Gs
                 canvas.drawText("◀ MFD: G-FORCE (1/$totalMfdPages) ▶", headerTitleX, deckTop + deckHeight * 0.12f, mfdHeaderPaint)
 
                 val gCx = c3L + col3Width / 2f
@@ -610,7 +614,7 @@ object CarClusterRenderer {
 
                     gValueTextPaint.textSize = deckHeight * 0.065f
                     gValueTextPaint.textAlign = Paint.Align.CENTER
-                    val gStr = String.format(Locale.US, "LAT: %+.2fG   ACC: %+.2fG", t.lateralG, t.longitudinalG)
+                    val gStr = String.format(Locale.US, "MAX LAT: %.2fG   MAX DECEL: %.2fG", maxSessionLatG, maxSessionDecelG)
                     canvas.drawText(gStr, card3Rect.centerX(), deckBottom - 8f, gValueTextPaint)
                 }
             }
@@ -766,7 +770,7 @@ object CarClusterRenderer {
         }
 
 
-        // --- 3. BOTTOM FOOTER SESSION PEAK STATUS BAR ---
+        // --- 3. BOTTOM FOOTER GRAN TURISMO DRIVER RATING & PEAKS STATUS BAR ---
         val peakTop = deckBottom + 2f
         val peakBottom = h - pad - 4f
         peakRect.set(pad, peakTop, w - pad, peakBottom)
@@ -774,14 +778,17 @@ object CarClusterRenderer {
         canvas.drawRoundRect(peakRect, 8f, 8f, cardBorderPaint)
 
         peakStatusPaint.textSize = (peakBottom - peakTop) * 0.58f
-        val peakStr = String.format(
+        peakStatusPaint.typeface = Typeface.MONOSPACE
+        val curTier = DriverRatingTier.fromPoints(TelemetryHub.currentDriveScore.value)
+        val ratingStr = String.format(
             Locale.US,
-            "MAX LAT: %.2fG  |  MAX DECEL: %.2fG  |  PEAK HP: %.0f  |  PEAK RPM: %,.0f",
-            maxSessionLatG,
-            maxSessionDecelG,
+            "RATING: %s (%.0f PTS)   |   PEAK HP: %.0f   |   PEAK RPM: %,.0f",
+            curTier.letter,
+            TelemetryHub.currentDriveScore.value,
             sessionPeakHp,
             sessionPeakRpm
         )
-        canvas.drawText(peakStr, w / 2f, peakTop + (peakBottom - peakTop) * 0.72f, peakStatusPaint)
+        peakStatusPaint.color = curTier.colorInt
+        canvas.drawText(ratingStr, w / 2f, peakTop + (peakBottom - peakTop) * 0.72f, peakStatusPaint)
     }
 }

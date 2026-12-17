@@ -6,13 +6,11 @@ import androidx.car.app.Screen
 import androidx.car.app.Session
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
-import com.curtinengineering.mxtelemetry.Mode
-import com.curtinengineering.mxtelemetry.ObdBluetoothService
-import com.curtinengineering.mxtelemetry.TelemetryHub
 
 /**
- * Android Auto session lifecycle manager creating the main projection screen
- * and cleanly flushing logs and stopping OBD connection when session ends.
+ * Android Auto session lifecycle manager creating the main projection screen.
+ * The telemetry logging lifecycle is decoupled from Android Auto projection sessions,
+ * allowing background OBD-II logging to continue uninterrupted.
  */
 class ClusterCarSession : Session(), DefaultLifecycleObserver {
 
@@ -26,9 +24,6 @@ class ClusterCarSession : Session(), DefaultLifecycleObserver {
 
     override fun onDestroy(owner: LifecycleOwner) {
         super.onDestroy(owner)
-        Log.d("OBD_RAW", "Android Auto session destroyed. Stopping OBD service and flushing logs...")
-        if (TelemetryHub.mode.value == Mode.BLUETOOTH) {
-            ObdBluetoothService.send(carContext, ObdBluetoothService.ACTION_STOP)
-        }
+        Log.d("OBD_RAW", "Android Auto projection surface detached. Telemetry service remains active in background.")
     }
 }

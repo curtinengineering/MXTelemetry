@@ -49,6 +49,21 @@ class VehicleUnitTests {
     }
 
     @Test
+    fun testStationaryGForceGating() {
+        val pids = mapOf(
+            ObdParser.PID_RPM to listOf(0x0C, 0x6E),
+            ObdParser.PID_SPEED to listOf(0x00)
+        )
+
+        val sample = ObdParser.processValues(pids, sensorLatG = 0.36f, sensorLongG = -0.54f)
+
+        assertEquals(0.0f, sample.speedMph, 0.01f)
+        assertEquals(0.0f, sample.lateralG, 0.001f)
+        assertEquals(0.0f, sample.longitudinalG, 0.001f)
+        assertEquals(0.0f, sample.estimatedBrakePct, 0.001f)
+    }
+
+    @Test
     fun testPowerTorqueEstimation() {
         // Idle vector (RPM 800, MAF 1.5 g/s, Pedal 0%) -> HP = 0, Torque = 0
         val idlePower = ObdParser.calculatePowerMetrics(800f, 1.5f, 0f)
