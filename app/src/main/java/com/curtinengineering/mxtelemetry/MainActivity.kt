@@ -78,6 +78,13 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     private lateinit var spDevices: Spinner
     private lateinit var btnConnect: Button
 
+    private lateinit var btnCheckUpdates: Button
+    private lateinit var cardUpdateBanner: View
+    private lateinit var tvUpdateTitle: TextView
+    private lateinit var tvUpdateNotes: TextView
+    private lateinit var pbUpdateProgress: ProgressBar
+    private lateinit var btnInstallUpdate: Button
+
     private var sensorManager: SensorManager? = null
     private var accelSensor: Sensor? = null
     private var rawLatG = 0f
@@ -144,6 +151,13 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         tvStatus = findViewById(R.id.tvStatus)
         spDevices = findViewById(R.id.spDevices)
         btnConnect = findViewById(R.id.btnConnect)
+
+        btnCheckUpdates = findViewById(R.id.btnCheckUpdates)
+        cardUpdateBanner = findViewById(R.id.cardUpdateBanner)
+        tvUpdateTitle = findViewById(R.id.tvUpdateTitle)
+        tvUpdateNotes = findViewById(R.id.tvUpdateNotes)
+        pbUpdateProgress = findViewById(R.id.pbUpdateProgress)
+        btnInstallUpdate = findViewById(R.id.btnInstallUpdate)
 
         // Track Mode Toggle Switch
         val prefs = getSharedPreferences("mxtelemetry_prefs", MODE_PRIVATE)
@@ -229,6 +243,23 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
 
         btnShareLog.setOnClickListener { shareLatestLog() }
 
+        btnCheckUpdates.setOnClickListener {
+            lifecycleScope.launch {
+                AppUpdater.checkForUpdates(this@MainActivity, isAutoCheck = false)
+            }
+        }
+
+        btnInstallUpdate.setOnClickListener {
+            val st = AppUpdater.updateState.value
+            if (st is UpdateState.UpdateAvailable) {
+                lifecycleScope.launch {
+                    AppUpdater.downloadAndInstall(this@MainActivity, st.apkUrl)
+                }
+            } else if (st is UpdateState.ReadyToInstall) {
+                AppUpdater.installUpdate(this@MainActivity, st.apkFile)
+            }
+        }
+
         btnConnect.setOnClickListener {
             when (TelemetryHub.mode.value) {
                 Mode.BLUETOOTH -> ObdBluetoothService.send(this, ObdBluetoothService.ACTION_STOP)
@@ -252,11 +283,76 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                 launch { TelemetryHub.mode.collect { renderControls() } }
                 launch { TelemetryHub.logging.collect { renderControls() } }
                 launch { TelemetryHub.status.collect { updateStatusPill(it) } }
+                launch { AppUpdater.updateState.collect { renderUpdateState(it) } }
             }
         }
 
         if (missingPermissions().isNotEmpty()) requestMissingPermissions()
         updatePostDriveSummary()
+
+        // Single non-blocking launch update check when not actively logging or connected
+        if (TelemetryHub.mode.value == Mode.IDLE) {
+            lifecycleScope.launch {
+                AppUpdater.checkForUpdates(this@MainActivity, isAutoCheck = true)
+            }
+        }
+    }
+
+    private fun renderUpdateState(state: UpdateState) {
+        when (state) {
+            is UpdateState.Idle -> {
+                cardUpdateBanner.visibility = View.GONE
+                btnCheckUpdates.isEnabled = true
+                btnCheckUpdates.text = "CHECK FOR UPDATES"
+            }
+            is UpdateState.Checking -> {
+                cardUpdateBanner.visibility = View.GONE
+                btnCheckUpdates.isEnabled = false
+                btnCheckUpdates.text = "CHECKING FOR UPDATES..."
+            }
+            is UpdateState.UpToDate -> {
+                cardUpdateBanner.visibility = View.GONE
+                btnCheckUpdates.isEnabled = true
+                btnCheckUpdates.text = "APP UP TO DATE (${BuildConfig.VERSION_NAME})"
+                toast("MXTelemetry is up to date (${BuildConfig.VERSION_NAME})")
+            }
+            is UpdateState.UpdateAvailable -> {
+                cardUpdateBanner.visibility = View.VISIBLE
+                btnCheckUpdates.isEnabled = true
+                btnCheckUpdates.text = "UPDATE AVAILABLE!"
+                tvUpdateTitle.text = "Update Available: ${state.version}"
+                tvUpdateNotes.text = state.notes
+                pbUpdateProgress.visibility = View.GONE
+                btnInstallUpdate.visibility = View.VISIBLE
+                btnInstallUpdate.isEnabled = true
+                btnInstallUpdate.text = "DOWNLOAD & INSTALL UPDATE"
+            }
+            is UpdateState.Downloading -> {
+                cardUpdateBanner.visibility = View.VISIBLE
+                btnCheckUpdates.isEnabled = false
+                tvUpdateTitle.text = "Downloading Update..."
+                pbUpdateProgress.visibility = View.VISIBLE
+                pbUpdateProgress.progress = state.progressPct
+                btnInstallUpdate.visibility = View.VISIBLE
+                btnInstallUpdate.isEnabled = false
+                btnInstallUpdate.text = "DOWNLOADING... ${state.progressPct}%"
+            }
+            is UpdateState.ReadyToInstall -> {
+                cardUpdateBanner.visibility = View.VISIBLE
+                btnCheckUpdates.isEnabled = true
+                tvUpdateTitle.text = "Update Ready to Install"
+                pbUpdateProgress.visibility = View.GONE
+                btnInstallUpdate.visibility = View.VISIBLE
+                btnInstallUpdate.isEnabled = true
+                btnInstallUpdate.text = "INSTALL UPDATE NOW"
+            }
+            is UpdateState.Error -> {
+                cardUpdateBanner.visibility = View.GONE
+                btnCheckUpdates.isEnabled = true
+                btnCheckUpdates.text = "CHECK FOR UPDATES"
+                toast("Update Check Failed: ${state.message}")
+            }
+        }
     }
 
     override fun onResume() {

@@ -4,4 +4,5 @@
     <external-path name="external_docs" path="Documents/MXTelemetry/Logs" />
     <external-files-path name="external_app_files" path="." />
     <files-path name="internal_files" path="." />
+    <cache-path name="updates" path="updates/" />
 </paths>

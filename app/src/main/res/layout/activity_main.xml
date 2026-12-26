@@ -15,248 +15,249 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="vertical"
-            android:padding="12dp">
+            android:padding="2dp">
 
-            <!-- SECTION 1: COMPACT TOP CONTROL BAR CARD -->
-            <com.google.android.material.card.MaterialCardView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginBottom="8dp"
-                app:cardBackgroundColor="#141414"
-                app:cardCornerRadius="10dp"
-                app:strokeColor="#262626"
-                app:strokeWidth="1dp">
-
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:orientation="vertical"
-                    android:padding="10dp">
-
-                    <!-- Header Row: Title & Live Status Pill -->
-                    <LinearLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginBottom="6dp"
-                        android:gravity="center_vertical"
-                        android:orientation="horizontal">
-
-                        <TextView
-                            android:layout_width="0dp"
-                            android:layout_height="wrap_content"
-                            android:layout_weight="1"
-                            android:fontFamily="sans-serif-black"
-                            android:text="MXTELEMETRY"
-                            android:textColor="#D31120"
-                            android:textSize="16sp"
-                            android:textStyle="bold" />
-
-                        <TextView
-                            android:id="@+id/tvStatus"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:background="#1F2633"
-                            android:paddingStart="8dp"
-                            android:paddingTop="2dp"
-                            android:paddingEnd="8dp"
-                            android:paddingBottom="2dp"
-                            android:text="STANDBY"
-                            android:textColor="#00E5FF"
-                            android:textSize="11sp"
-                            android:textStyle="bold" />
-                    </LinearLayout>
-
-                    <!-- Adapter Dropdown & Primary Connect Button -->
-                    <LinearLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginBottom="6dp"
-                        android:gravity="center_vertical"
-                        android:orientation="horizontal">
-
-                        <Spinner
-                            android:id="@+id/spDevices"
-                            android:layout_width="0dp"
-                            android:layout_height="36dp"
-                            android:layout_marginEnd="6dp"
-                            android:layout_weight="1"
-                            android:background="@android:drawable/btn_dropdown" />
-
-                        <Button
-                            android:id="@+id/btnConnect"
-                            android:layout_width="wrap_content"
-                            android:layout_height="36dp"
-                            android:backgroundTint="#D31120"
-                            android:text="CONNECT"
-                            android:textColor="#FFFFFF"
-                            android:textSize="11sp"
-                            android:textStyle="bold"
-                            app:cornerRadius="6dp" />
-                    </LinearLayout>
-
-                    <!-- Feature Switches: Demo, Track Mode, Rotate -->
-                    <LinearLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:gravity="center_vertical"
-                        android:orientation="horizontal">
-
-                        <androidx.appcompat.widget.SwitchCompat
-                            android:id="@+id/swDemo"
-                            android:layout_width="wrap_content"
-                            android:layout_height="32dp"
-                            android:layout_marginEnd="8dp"
-                            android:text="DEMO"
-                            android:textColor="#E6EDF3"
-                            android:textSize="11sp"
-                            android:textStyle="bold" />
-
-                        <androidx.appcompat.widget.SwitchCompat
-                            android:id="@+id/swTrackMode"
-                            android:layout_width="wrap_content"
-                            android:layout_height="32dp"
-                            android:layout_marginEnd="8dp"
-                            android:text="TRACK"
-                            android:textColor="#FFB300"
-                            android:textSize="11sp"
-                            android:textStyle="bold" />
-
-                        <View
-                            android:layout_width="0dp"
-                            android:layout_height="1dp"
-                            android:layout_weight="1" />
-
-                        <Button
-                            android:id="@+id/btnOrientation"
-                            style="?attr/materialButtonOutlinedStyle"
-                            android:layout_width="wrap_content"
-                            android:layout_height="32dp"
-                            android:backgroundTint="#161B22"
-                            android:paddingStart="8dp"
-                            android:paddingEnd="8dp"
-                            android:text="ROTATE ▾"
-                            android:textColor="#E6EDF3"
-                            android:textSize="10sp"
-                            android:textStyle="bold"
-                            app:cornerRadius="6dp"
-                            app:strokeColor="#30363D"
-                            app:strokeWidth="1dp" />
-                    </LinearLayout>
-                </LinearLayout>
-            </com.google.android.material.card.MaterialCardView>
-
-            <!-- SECTION 2: LIVE TELEMETRY CLUSTER (MIRRORED ANDROID AUTO DECK) -->
+            <!-- HEADER QUICK CONTROLS: THEME SWITCHER, ORIENTATION LOCK, SHIFT BEEP -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginBottom="8dp"
-                android:orientation="vertical">
+                android:layout_marginBottom="2dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
 
-                <!-- SHIFT LIGHT STRIP -->
+                <Button
+                    android:id="@+id/btnStyleGt7"
+                    style="?attr/materialButtonOutlinedStyle"
+                    android:layout_width="0dp"
+                    android:layout_height="32dp"
+                    android:layout_marginEnd="1dp"
+                    android:layout_weight="1"
+                    android:backgroundTint="#0D1117"
+                    android:padding="0dp"
+                    android:text="STYLE 1: GT7"
+                    android:textColor="#00E5FF"
+                    android:textSize="10sp"
+                    android:textStyle="bold"
+                    app:cornerRadius="16dp"
+                    app:strokeColor="#212634"
+                    app:strokeWidth="1dp" />
+
+                <Button
+                    android:id="@+id/btnStyleGt4"
+                    style="?attr/materialButtonOutlinedStyle"
+                    android:layout_width="0dp"
+                    android:layout_height="32dp"
+                    android:layout_marginStart="1dp"
+                    android:layout_marginEnd="2dp"
+                    android:layout_weight="1"
+                    android:backgroundTint="#0D1117"
+                    android:padding="0dp"
+                    android:text="STYLE 2: GT4"
+                    android:textColor="#E6EDF3"
+                    android:textSize="10sp"
+                    android:textStyle="bold"
+                    app:cornerRadius="16dp"
+                    app:strokeColor="#212634"
+                    app:strokeWidth="1dp" />
+
+                <Button
+                    android:id="@+id/btnOrientation"
+                    style="?attr/materialButtonOutlinedStyle"
+                    android:layout_width="wrap_content"
+                    android:layout_height="32dp"
+                    android:layout_marginEnd="2dp"
+                    android:backgroundTint="#0D1117"
+                    android:paddingStart="8dp"
+                    android:paddingEnd="8dp"
+                    android:text="ROTATE: AUTO ▾"
+                    android:textColor="#E6EDF3"
+                    android:textSize="10sp"
+                    android:textStyle="bold"
+                    app:cornerRadius="16dp"
+                    app:strokeColor="#212634"
+                    app:strokeWidth="1dp" />
+
+                <Button
+                    android:id="@+id/btnShiftBeep"
+                    style="?attr/materialButtonOutlinedStyle"
+                    android:layout_width="68dp"
+                    android:layout_height="32dp"
+                    android:backgroundTint="#0D1117"
+                    android:padding="0dp"
+                    android:text="BEEP: ON"
+                    android:textColor="#00E676"
+                    android:textSize="10sp"
+                    android:textStyle="bold"
+                    app:cornerRadius="16dp"
+                    app:strokeColor="#212634"
+                    app:strokeWidth="1dp" />
+            </LinearLayout>
+
+            <!-- ==================== STYLE 1: GT7 MODERN COCKPIT HUD ==================== -->
+            <LinearLayout
+                android:id="@+id/layoutGt7Hud"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:visibility="visible">
+
+                <!-- 1. PROGRESSIVE SHIFT LIGHT STRIP (9 LEDs) -->
                 <com.curtinengineering.mxtelemetry.ShiftLightStripView
                     android:id="@+id/shiftLightStrip"
                     android:layout_width="match_parent"
-                    android:layout_height="22dp"
-                    android:layout_marginBottom="4dp" />
+                    android:layout_height="26dp"
+                    android:layout_marginBottom="2dp" />
 
-                <!-- S2000 SWEEP TACHOMETER -->
+                <!-- 2. HONDA S2000 AP1 FLAT SEGMENTED TACHOMETER BAR -->
                 <com.curtinengineering.mxtelemetry.S2000TachView
                     android:id="@+id/s2000Tach"
                     android:layout_width="match_parent"
-                    android:layout_height="120dp"
-                    android:layout_marginBottom="4dp" />
+                    android:layout_height="68dp"
+                    android:layout_marginTop="2dp"
+                    android:layout_marginBottom="0dp" />
 
-                <!-- PRIMARY 3-COLUMN COCKPIT DECK -->
+                <!-- 3. REORDERED COCKPIT DECK: [SPEED/GEAR] LEFT | [PEDALS] CENTER | [MFD] RIGHT -->
                 <LinearLayout
+                    android:id="@+id/layoutCockpitDeck"
                     android:layout_width="match_parent"
-                    android:layout_height="130dp"
-                    android:layout_marginBottom="4dp"
+                    android:layout_height="250dp"
+                    android:layout_marginTop="2dp"
+                    android:layout_marginBottom="2dp"
+                    android:baselineAligned="false"
                     android:orientation="horizontal">
 
-                    <!-- CARD 1: SPEED + GEAR + RPM -->
+                    <!-- CARD 1 (LEFT - WEIGHT 1.25): PRIMARY SPEED & GEAR CLUSTER -->
                     <com.google.android.material.card.MaterialCardView
-                        android:id="@+id/cardGear"
                         android:layout_width="0dp"
                         android:layout_height="match_parent"
-                        android:layout_marginEnd="3dp"
-                        android:layout_weight="1.3"
+                        android:layout_marginEnd="1dp"
+                        android:layout_weight="1.25"
                         app:cardBackgroundColor="#0D1117"
                         app:cardCornerRadius="10dp"
-                        app:strokeColor="#D31120"
-                        app:strokeWidth="1dp">
+                        app:cardElevation="2dp"
+                        app:cardUseCompatPadding="false"
+                        app:strokeColor="#30363D"
+                        app:strokeWidth="1.5dp">
 
                         <LinearLayout
                             android:layout_width="match_parent"
                             android:layout_height="match_parent"
                             android:gravity="center"
-                            android:orientation="vertical">
+                            android:orientation="vertical"
+                            android:padding="2dp">
 
+                            <!-- SPEED + GEAR CLUSTER -->
                             <LinearLayout
-                                android:layout_width="match_parent"
+                                android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
-                                android:gravity="center"
+                                android:gravity="center_vertical"
                                 android:orientation="horizontal">
 
                                 <TextView
                                     android:id="@+id/tvSpeed"
                                     android:layout_width="wrap_content"
                                     android:layout_height="wrap_content"
-                                    android:fontFamily="sans-serif-black"
+                                    android:fontFamily="sans-serif-condensed"
+                                    android:includeFontPadding="false"
                                     android:text="0"
                                     android:textColor="#FFFFFF"
-                                    android:textSize="40sp"
+                                    android:textSize="115sp"
                                     android:textStyle="bold" />
 
                                 <TextView
+                                    android:id="@+id/tvSpeedUnit"
                                     android:layout_width="wrap_content"
                                     android:layout_height="wrap_content"
-                                    android:layout_marginStart="4dp"
+                                    android:layout_marginStart="2dp"
+                                    android:layout_marginEnd="8dp"
+                                    android:fontFamily="sans-serif-condensed"
                                     android:text="MPH"
-                                    android:textColor="#FFB300"
-                                    android:textSize="12sp"
+                                    android:textColor="#00E5FF"
+                                    android:textSize="18sp"
                                     android:textStyle="bold" />
+
+                                <!-- ACTIVE GEAR BADGE CARD -->
+                                <com.google.android.material.card.MaterialCardView
+                                    android:id="@+id/cardGear"
+                                    android:layout_width="60dp"
+                                    android:layout_height="60dp"
+                                    app:cardBackgroundColor="#0D1117"
+                                    app:cardCornerRadius="10dp"
+                                    app:cardElevation="0dp"
+                                    app:cardUseCompatPadding="false"
+                                    app:strokeColor="#00E5FF"
+                                    app:strokeWidth="1.5dp">
+
+                                    <LinearLayout
+                                        android:layout_width="match_parent"
+                                        android:layout_height="match_parent"
+                                        android:gravity="center"
+                                        android:orientation="vertical">
+
+                                        <TextView
+                                            android:id="@+id/tvGearLabel"
+                                            android:layout_width="wrap_content"
+                                            android:layout_height="wrap_content"
+                                            android:fontFamily="sans-serif-condensed"
+                                            android:gravity="center"
+                                            android:text="GEAR"
+                                            android:textColor="#78909C"
+                                            android:textSize="10sp"
+                                            android:textStyle="bold" />
+
+                                        <TextView
+                                            android:id="@+id/tvGear"
+                                            android:layout_width="wrap_content"
+                                            android:layout_height="wrap_content"
+                                            android:fontFamily="sans-serif-condensed"
+                                            android:gravity="center"
+                                            android:includeFontPadding="false"
+                                            android:text="N"
+                                            android:textColor="#FFFFFF"
+                                            android:textSize="44sp"
+                                            android:textStyle="bold" />
+                                    </LinearLayout>
+                                </com.google.android.material.card.MaterialCardView>
                             </LinearLayout>
 
-                            <TextView
-                                android:id="@+id/tvGear"
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:fontFamily="sans-serif-black"
-                                android:text="N"
-                                android:textColor="#FFFFFF"
-                                android:textSize="28sp"
-                                android:textStyle="bold" />
-
+                            <!-- ANCHORED PROMINENT 46SP RPM READOUT -->
                             <TextView
                                 android:id="@+id/tvRpm"
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
-                                android:fontFamily="monospace"
-                                android:text="0 RPM"
-                                android:textColor="#8B949E"
-                                android:textSize="12sp"
+                                android:layout_marginTop="0dp"
+                                android:fontFamily="sans-serif-condensed"
+                                android:includeFontPadding="false"
+                                android:text="854 RPM"
+                                android:textColor="#FFFFFF"
+                                android:textSize="46sp"
                                 android:textStyle="bold" />
                         </LinearLayout>
                     </com.google.android.material.card.MaterialCardView>
 
-                    <!-- CARD 2: 3-PEDAL VERTICAL BARS -->
+                    <!-- CARD 2 (CENTER - WEIGHT 0.65): VERTICAL PEDAL INPUT BARS -->
                     <com.google.android.material.card.MaterialCardView
                         android:layout_width="0dp"
                         android:layout_height="match_parent"
-                        android:layout_marginStart="2dp"
-                        android:layout_marginEnd="2dp"
-                        android:layout_weight="1.0"
+                        android:layout_marginStart="1dp"
+                        android:layout_marginEnd="1dp"
+                        android:layout_weight="0.65"
                         app:cardBackgroundColor="#0D1117"
                         app:cardCornerRadius="10dp"
+                        app:cardElevation="2dp"
+                        app:cardUseCompatPadding="false"
                         app:strokeColor="#30363D"
-                        app:strokeWidth="1dp">
+                        app:strokeWidth="1.5dp">
 
                         <LinearLayout
                             android:layout_width="match_parent"
                             android:layout_height="match_parent"
+                            android:baselineAligned="false"
+                            android:gravity="center"
                             android:orientation="horizontal"
-                            android:padding="4dp">
+                            android:padding="2dp">
 
+                            <!-- THROTTLE -->
                             <LinearLayout
                                 android:layout_width="0dp"
                                 android:layout_height="match_parent"
@@ -271,17 +272,22 @@
                                     android:gravity="center"
                                     android:text="THR\n0%"
                                     android:textColor="#00E676"
-                                    android:textSize="9sp"
+                                    android:textSize="15sp"
                                     android:textStyle="bold" />
 
                                 <ProgressBar
                                     android:id="@+id/pbThrottle"
-                                    style="@android:style/Widget.ProgressBar.Horizontal"
-                                    android:layout_width="14dp"
-                                    android:layout_height="match_parent"
+                                    style="?android:attr/progressBarStyleHorizontal"
+                                    android:layout_width="26dp"
+                                    android:layout_height="0dp"
+                                    android:layout_marginTop="2dp"
+                                    android:layout_weight="1"
+                                    android:max="100"
+                                    android:progress="0"
                                     android:progressDrawable="@drawable/pb_vertical_throttle" />
                             </LinearLayout>
 
+                            <!-- BRAKE -->
                             <LinearLayout
                                 android:layout_width="0dp"
                                 android:layout_height="match_parent"
@@ -295,18 +301,23 @@
                                     android:layout_height="wrap_content"
                                     android:gravity="center"
                                     android:text="BRK\n0%"
-                                    android:textColor="#D31120"
-                                    android:textSize="9sp"
+                                    android:textColor="#FF1744"
+                                    android:textSize="15sp"
                                     android:textStyle="bold" />
 
                                 <ProgressBar
                                     android:id="@+id/pbBrake"
-                                    style="@android:style/Widget.ProgressBar.Horizontal"
-                                    android:layout_width="14dp"
-                                    android:layout_height="match_parent"
+                                    style="?android:attr/progressBarStyleHorizontal"
+                                    android:layout_width="26dp"
+                                    android:layout_height="0dp"
+                                    android:layout_marginTop="2dp"
+                                    android:layout_weight="1"
+                                    android:max="100"
+                                    android:progress="0"
                                     android:progressDrawable="@drawable/pb_vertical_brake" />
                             </LinearLayout>
 
+                            <!-- CLUTCH -->
                             <LinearLayout
                                 android:layout_width="0dp"
                                 android:layout_height="match_parent"
@@ -314,144 +325,426 @@
                                 android:gravity="center"
                                 android:orientation="vertical">
 
-                            <TextView
-                                android:id="@+id/tvClutchBarLabel"
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:gravity="center"
-                                android:text="CLT\nLOCK"
-                                android:textColor="#FFB300"
-                                android:textSize="9sp"
-                                android:textStyle="bold" />
+                                <TextView
+                                    android:id="@+id/tvClutchBarLabel"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:gravity="center"
+                                    android:text="CLT\n0%"
+                                    android:textColor="#00B0FF"
+                                    android:textSize="15sp"
+                                    android:textStyle="bold" />
 
-                            <ProgressBar
-                                android:id="@+id/pbClutch"
-                                style="@android:style/Widget.ProgressBar.Horizontal"
-                                android:layout_width="14dp"
-                                android:layout_height="match_parent"
-                                android:progressDrawable="@drawable/pb_vertical_clutch" />
+                                <ProgressBar
+                                    android:id="@+id/pbClutch"
+                                    style="?android:attr/progressBarStyleHorizontal"
+                                    android:layout_width="26dp"
+                                    android:layout_height="0dp"
+                                    android:layout_marginTop="2dp"
+                                    android:layout_weight="1"
+                                    android:max="100"
+                                    android:progress="0"
+                                    android:progressDrawable="@drawable/pb_vertical_clutch" />
+                            </LinearLayout>
                         </LinearLayout>
-                    </LinearLayout>
-                </com.google.android.material.card.MaterialCardView>
+                    </com.google.android.material.card.MaterialCardView>
 
-                <!-- CARD 3: MFD CAROUSEL WIDGET -->
-                <com.curtinengineering.mxtelemetry.MfdCarouselView
-                    android:id="@+id/mfdCarousel"
-                    android:layout_width="0dp"
-                    android:layout_height="match_parent"
-                    android:layout_marginStart="3dp"
-                    android:layout_weight="1.5" />
+                    <!-- CARD 3 (RIGHT - WEIGHT 1.20): INTEGRATED MFD CAROUSEL (PAGE 1: LIVE 2D G-METER) -->
+                    <com.google.android.material.card.MaterialCardView
+                        android:layout_width="0dp"
+                        android:layout_height="match_parent"
+                        android:layout_marginStart="1dp"
+                        android:layout_weight="1.20"
+                        app:cardBackgroundColor="#0D1117"
+                        app:cardCornerRadius="10dp"
+                        app:cardElevation="2dp"
+                        app:cardUseCompatPadding="false"
+                        app:strokeColor="#30363D"
+                        app:strokeWidth="1.5dp">
+
+                        <com.curtinengineering.mxtelemetry.MfdCarouselView
+                            android:id="@+id/mfdCarousel"
+                            android:layout_width="match_parent"
+                            android:layout_height="match_parent" />
+                    </com.google.android.material.card.MaterialCardView>
+                </LinearLayout>
             </LinearLayout>
 
-            <!-- PEAK BADGES FOOTER TICKER -->
+
+            <!-- ==================== STYLE 2: GT4 CLASSIC A-SPEC INSTRUMENT CLUSTER ==================== -->
             <LinearLayout
+                android:id="@+id/layoutGt4Cluster"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:visibility="gone">
+
+                <com.curtinengineering.mxtelemetry.GT4ClusterView
+                    android:id="@+id/gt4ClusterView"
+                    android:layout_width="match_parent"
+                    android:layout_height="310dp"
+                    android:layout_marginBottom="2dp" />
+            </LinearLayout>
+
+
+            <!-- HUD SESSION PEAK STATUS BAR -->
+            <com.google.android.material.card.MaterialCardView
                 android:id="@+id/layoutSessionPeaks"
                 android:layout_width="match_parent"
-                android:layout_height="26dp"
-                android:background="#0D1117"
-                android:gravity="center"
-                android:paddingStart="8dp"
-                android:paddingEnd="8dp">
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="2dp"
+                app:cardBackgroundColor="#0D1117"
+                app:cardCornerRadius="10dp"
+                app:cardElevation="2dp"
+                app:cardUseCompatPadding="false"
+                app:strokeColor="#30363D"
+                app:strokeWidth="1.5dp">
 
                 <TextView
                     android:id="@+id/tvPeakBadges"
-                    android:layout_width="wrap_content"
+                    android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:fontFamily="monospace"
-                    android:text="RATING: B (75 PTS)  |  PEAK HP: 0  |  PEAK RPM: 0"
-                    android:textColor="#FFB300"
-                    android:textSize="11sp"
+                    android:gravity="center"
+                    android:padding="6dp"
+                    android:text="MAX LAT: 0.00G  |  MAX DECEL: 0.00G  |  PEAK RPM: 0"
+                    android:textColor="#FFA000"
+                    android:textSize="13sp"
                     android:textStyle="bold" />
-            </LinearLayout>
-        </LinearLayout>
+            </com.google.android.material.card.MaterialCardView>
 
-            <!-- SECTION 3: PARKED SESSION SUMMARY CARD -->
+            <!-- POST-DRIVE SUMMARY CARD -->
             <com.google.android.material.card.MaterialCardView
                 android:id="@+id/cardSummary"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                app:cardBackgroundColor="#141414"
+                android:layout_marginBottom="4dp"
+                android:visibility="visible"
+                app:cardBackgroundColor="#0D1117"
                 app:cardCornerRadius="10dp"
-                app:strokeColor="#262626"
-                app:strokeWidth="1dp">
+                app:cardElevation="2dp"
+                app:cardUseCompatPadding="false"
+                app:strokeColor="#30363D"
+                app:strokeWidth="1.5dp">
 
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:orientation="vertical"
-                    android:padding="12dp">
+                    android:padding="8dp">
 
                     <TextView
-                        android:layout_width="wrap_content"
+                        android:id="@+id/tvSummaryTitle"
+                        android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:fontFamily="sans-serif-black"
-                        android:text="POST-DRIVE SESSION SUMMARY"
-                        android:textColor="#FFB300"
-                        android:textSize="12sp"
+                        android:text="POST-DRIVE SUMMARY"
+                        android:textColor="#00E5FF"
+                        android:textSize="11sp"
                         android:textStyle="bold" />
 
                     <TextView
                         android:id="@+id/tvSummaryStats"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="4dp"
-                        android:fontFamily="monospace"
-                        android:text="Distance: 0.00 mi  |  Duration: 0.0 min\nPeak RPM: 0  |  Max G: 0.00G  |  Rating: B"
+                        android:layout_marginTop="2dp"
+                        android:text="No recorded drive logs found yet."
                         android:textColor="#E6EDF3"
-                        android:textSize="11sp" />
+                        android:textSize="10sp" />
+                </LinearLayout>
+            </com.google.android.material.card.MaterialCardView>
 
-                    <LinearLayout
+            <!-- ==================== SECONDARY UTILITY & DIAGNOSTICS PANEL (GONE BY DEFAULT ON MAIN HUD) ==================== -->
+            <com.google.android.material.card.MaterialCardView
+                android:id="@+id/cardUtility"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:visibility="gone"
+                app:cardBackgroundColor="#0D1117"
+                app:cardCornerRadius="10dp"
+                app:cardElevation="2dp"
+                app:cardUseCompatPadding="false"
+                app:strokeColor="#30363D"
+                app:strokeWidth="1.5dp">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:padding="6dp">
+
+                    <TextView
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="8dp"
-                        android:orientation="horizontal">
+                        android:gravity="center"
+                        android:padding="4dp"
+                        android:text="UTILITY &amp; DIAGNOSTICS CONTROL"
+                        android:textColor="#ECEFF1"
+                        android:textSize="12sp"
+                        android:textStyle="bold" />
 
-                        <Button
-                            android:id="@+id/btnTare"
-                            style="?attr/materialButtonOutlinedStyle"
-                            android:layout_width="0dp"
-                            android:layout_height="32dp"
-                            android:layout_marginEnd="4dp"
-                            android:layout_weight="1"
-                            android:backgroundTint="#161B22"
-                            android:text="TARE G"
-                            android:textColor="#00E5FF"
-                            android:textSize="10sp"
-                            android:textStyle="bold"
-                            app:cornerRadius="6dp"
-                            app:strokeColor="#30363D" />
+                    <LinearLayout
+                        android:id="@+id/layoutUtilityContent"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:orientation="vertical">
 
-                        <Button
-                            android:id="@+id/btnResetPeaks"
-                            style="?attr/materialButtonOutlinedStyle"
-                            android:layout_width="0dp"
-                            android:layout_height="32dp"
-                            android:layout_marginEnd="4dp"
-                            android:layout_weight="1"
-                            android:backgroundTint="#161B22"
-                            android:text="RESET PEAKS"
-                            android:textColor="#FFB300"
-                            android:textSize="10sp"
-                            android:textStyle="bold"
-                            app:cornerRadius="6dp"
-                            app:strokeColor="#30363D" />
+                        <TextView
+                            android:id="@+id/tvStatus"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:text="Status: Idle"
+                            android:textSize="13sp"
+                            android:textStyle="bold" />
 
-                        <Button
-                            android:id="@+id/btnShareLog"
-                            style="?attr/materialButtonOutlinedStyle"
-                            android:layout_width="0dp"
-                            android:layout_height="32dp"
-                            android:layout_weight="1.2"
-                            android:backgroundTint="#D31120"
-                            android:text="SHARE CSV"
-                            android:textColor="#FFFFFF"
-                            android:textSize="10sp"
-                            android:textStyle="bold"
-                            app:cornerRadius="6dp"
-                            app:strokeColor="#D31120" />
+                        <androidx.appcompat.widget.SwitchCompat
+                            android:id="@+id/swTrackMode"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:minHeight="44dp"
+                            android:text="Track mode (GPS trace + 0-60 timer)" />
+
+                        <androidx.appcompat.widget.SwitchCompat
+                            android:id="@+id/swDemo"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:minHeight="44dp"
+                            android:text="Demo mode (synthetic data)" />
+
+                        <Spinner
+                            android:id="@+id/spDevices"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:minHeight="44dp" />
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="4dp"
+                            android:orientation="horizontal">
+
+                            <Button
+                                android:id="@+id/btnConnect"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_marginEnd="2dp"
+                                android:layout_weight="1"
+                                android:text="Connect" />
+
+                            <Button
+                                android:id="@+id/btnLog"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_marginStart="2dp"
+                                android:layout_weight="1"
+                                android:text="Start logging" />
+                        </LinearLayout>
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="4dp"
+                            android:orientation="horizontal">
+
+                            <Button
+                                android:id="@+id/btnTare"
+                                style="?attr/materialButtonOutlinedStyle"
+                                android:layout_width="0dp"
+                                android:layout_height="32dp"
+                                android:layout_marginEnd="4dp"
+                                android:layout_weight="1"
+                                android:backgroundTint="#161B22"
+                                android:text="TARE G"
+                                android:textColor="#00E5FF"
+                                android:textSize="10sp"
+                                android:textStyle="bold"
+                                app:cornerRadius="6dp"
+                                app:strokeColor="#30363D" />
+
+                            <Button
+                                android:id="@+id/btnResetPeaks"
+                                style="?attr/materialButtonOutlinedStyle"
+                                android:layout_width="0dp"
+                                android:layout_height="32dp"
+                                android:layout_marginEnd="4dp"
+                                android:layout_weight="1"
+                                android:backgroundTint="#161B22"
+                                android:text="RESET PEAKS"
+                                android:textColor="#FFB300"
+                                android:textSize="10sp"
+                                android:textStyle="bold"
+                                app:cornerRadius="6dp"
+                                app:strokeColor="#30363D" />
+
+                            <Button
+                                android:id="@+id/btnShareLog"
+                                style="?attr/materialButtonOutlinedStyle"
+                                android:layout_width="0dp"
+                                android:layout_height="32dp"
+                                android:layout_weight="1.2"
+                                android:backgroundTint="#D31120"
+                                android:text="SHARE CSV"
+                                android:textColor="#FFFFFF"
+                                android:textSize="10sp"
+                                android:textStyle="bold"
+                                app:cornerRadius="6dp"
+                                app:strokeColor="#D31120" />
+                        </LinearLayout>
+
+                        <!-- UPDATER BUTTON & STATUS BANNER -->
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="6dp"
+                            android:orientation="vertical">
+
+                            <Button
+                                android:id="@+id/btnCheckUpdates"
+                                style="?attr/materialButtonOutlinedStyle"
+                                android:layout_width="match_parent"
+                                android:layout_height="36dp"
+                                android:backgroundTint="#161B22"
+                                android:text="CHECK FOR UPDATES"
+                                android:textColor="#00E5FF"
+                                android:textSize="10sp"
+                                android:textStyle="bold"
+                                app:cornerRadius="6dp"
+                                app:strokeColor="#30363D" />
+
+                            <com.google.android.material.card.MaterialCardView
+                                android:id="@+id/cardUpdateBanner"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="4dp"
+                                android:visibility="gone"
+                                app:cardBackgroundColor="#161B22"
+                                app:cardCornerRadius="8dp"
+                                app:cardElevation="0dp"
+                                app:strokeColor="#00E5FF"
+                                app:strokeWidth="1.5dp">
+
+                                <LinearLayout
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:orientation="vertical"
+                                    android:padding="8dp">
+
+                                    <TextView
+                                        android:id="@+id/tvUpdateTitle"
+                                        android:layout_width="match_parent"
+                                        android:layout_height="wrap_content"
+                                        android:text="Update Available: v1.0.0"
+                                        android:textColor="#00E5FF"
+                                        android:textSize="12sp"
+                                        android:textStyle="bold" />
+
+                                    <TextView
+                                        android:id="@+id/tvUpdateNotes"
+                                        android:layout_width="match_parent"
+                                        android:layout_height="wrap_content"
+                                        android:layout_marginTop="2dp"
+                                        android:ellipsize="end"
+                                        android:maxLines="3"
+                                        android:text="Changelog notes..."
+                                        android:textColor="#8A99AD"
+                                        android:textSize="10sp" />
+
+                                    <ProgressBar
+                                        android:id="@+id/pbUpdateProgress"
+                                        style="?android:attr/progressBarStyleHorizontal"
+                                        android:layout_width="match_parent"
+                                        android:layout_height="6dp"
+                                        android:layout_marginTop="6dp"
+                                        android:max="100"
+                                        android:progress="0"
+                                        android:progressTint="#00E5FF"
+                                        android:visibility="gone" />
+
+                                    <Button
+                                        android:id="@+id/btnInstallUpdate"
+                                        style="?attr/materialButtonOutlinedStyle"
+                                        android:layout_width="match_parent"
+                                        android:layout_height="32dp"
+                                        android:layout_marginTop="6dp"
+                                        android:backgroundTint="#00E676"
+                                        android:text="DOWNLOAD &amp; INSTALL UPDATE"
+                                        android:textColor="#000000"
+                                        android:textSize="10sp"
+                                        android:textStyle="bold"
+                                        app:cornerRadius="6dp"
+                                        app:strokeColor="#00E676" />
+                                </LinearLayout>
+                            </com.google.android.material.card.MaterialCardView>
+                        </LinearLayout>
+
+                        <View
+                            android:layout_width="match_parent"
+                            android:layout_height="1dp"
+                            android:layout_marginTop="4dp"
+                            android:layout_marginBottom="4dp"
+                            android:background="?android:attr/listDivider" />
+
+                        <TextView
+                            android:id="@+id/tvInfo"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="4dp"
+                            android:text="Update rate: 0.0 Hz"
+                            android:textSize="11sp" />
+
+                        <ScrollView
+                            android:id="@+id/svRaw"
+                            android:layout_width="match_parent"
+                            android:layout_height="100dp"
+                            android:layout_marginTop="4dp"
+                            android:background="#101418"
+                            android:nestedScrollingEnabled="true">
+
+                            <TextView
+                                android:id="@+id/tvRaw"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:fontFamily="monospace"
+                                android:padding="4dp"
+                                android:text="Raw adapter terminal log..."
+                                android:textColor="#B8E0B8"
+                                android:textSize="10sp" />
+                        </ScrollView>
                     </LinearLayout>
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
         </LinearLayout>
     </ScrollView>
+
+    <!-- LEFT-EDGE BRIGHTNESS VISUAL FEEDBACK STRIP -->
+    <View
+        android:id="@+id/vBrightnessEdgeStrip"
+        android:layout_width="3dp"
+        android:layout_height="match_parent"
+        android:layout_gravity="start"
+        android:alpha="0"
+        android:background="#00E5FF"
+        android:elevation="24dp"
+        android:translationZ="24dp" />
+
+    <!-- PROMINENT HIGH-VISIBILITY BRIGHTNESS OVERLAY CHIP -->
+    <TextView
+        android:id="@+id/tvBrightnessOverlay"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center_horizontal|top"
+        android:layout_marginTop="56dp"
+        android:background="@drawable/bg_brightness_overlay"
+        android:elevation="24dp"
+        android:fontFamily="monospace"
+        android:paddingStart="20dp"
+        android:paddingTop="10dp"
+        android:paddingEnd="20dp"
+        android:paddingBottom="10dp"
+        android:text="☀ BRIGHTNESS: 100%"
+        android:textColor="#FFFFFF"
+        android:textSize="16sp"
+        android:textStyle="bold"
+        android:translationZ="24dp"
+        android:visibility="gone" />
 </FrameLayout>
